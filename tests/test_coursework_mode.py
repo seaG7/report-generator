@@ -417,5 +417,30 @@ def test_fit_figures_collect_uses_section_pagesetup_not_doc_pagesetup():
     assert "Sections(1).PageSetup" in src
 
 
+def test_cloned_body_paragraph_strips_inherited_breaks_and_prooferr(tmp_path: Path):
+    from docx.oxml import OxmlElement
+
+    work, docx = _make_two_section_sample(tmp_path)
+    doc = Document(str(docx))
+    body_p = next(p for p in doc.paragraphs if "Старое введение" in p.text)
+    r_br = OxmlElement("w:r")
+    r_br.append(OxmlElement("w:br"))
+    body_p._element.append(r_br)
+    pe = OxmlElement("w:proofErr")
+    pe.set(qn("w:type"), "spellStart")
+    body_p._element.append(pe)
+    doc.save(str(docx))
+
+    md = work / "report.md"
+    md.write_text("# 1 ПЕРВАЯ ГЛАВА\n\nПервый абзац.\n\nВторой абзац.\n", encoding="utf-8")
+    replace_body(docx, md, _cw_tf(), work)
+
+    out = Document(str(docx))
+    p1 = next(p for p in out.paragraphs if p.text.strip() == "Первый абзац.")
+    assert p1._element.findall(".//" + qn("w:br")) == []
+    assert p1._element.findall(qn("w:proofErr")) == []
+
+
+
 
 

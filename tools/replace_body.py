@@ -238,19 +238,33 @@ def _assert_figure_ok(work_dir: Path, raw: str) -> None:
 
 
 def _set_cloned_text(p_elem, text: str) -> None:
+    """Replace cloned prototype paragraph text while stripping leftover breaks and proof errors."""
+    for pe in list(p_elem.findall(qn("w:proofErr"))):
+        p_elem.remove(pe)
+    for br_tag in ("br", "cr"):
+        for br in list(p_elem.findall(".//" + qn(f"w:{br_tag}"))):
+            parent = br.getparent()
+            if parent is not None:
+                parent.remove(br)
     nodes = p_elem.findall(".//" + qn("w:t"))
     if not nodes:
         r = OxmlElement("w:r")
         t = OxmlElement("w:t")
         t.text = text
+        if text[:1].isspace() or (text and text[-1:].isspace()):
+            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         r.append(t)
         p_elem.append(r)
         return
     nodes[0].text = text
     if text[:1].isspace() or (text and text[-1:].isspace()):
         nodes[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    first_r = nodes[0].getparent()
     for node in nodes[1:]:
         node.text = ""
+    for r in list(p_elem.findall(qn("w:r"))):
+        if r is not first_r:
+            p_elem.remove(r)
 
 
 def _first_elem(*elems):
