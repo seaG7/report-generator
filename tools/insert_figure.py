@@ -139,9 +139,10 @@ def append_cloned_figure(
     n: int | str,
     template: str,
     max_width_emu: int,
+    max_height_emu: int = MAX_FIGURE_HEIGHT_EMU,
 ) -> None:
     rel_id = add_image_rel(document, png_path)
-    cx, cy = image_extent_emus(png_path, max_width_emu)
+    cx, cy = image_extent_emus(png_path, max_width_emu, max_height_emu)
     new_p = deepcopy(proto_p)
     for sr in list(new_p.findall(".//" + A_SRCRECT)):
         parent = sr.getparent()

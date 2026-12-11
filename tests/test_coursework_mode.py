@@ -303,3 +303,25 @@ def test_table_column_width_protects_longest_single_word(tmp_path: Path):
     assert widths[0] >= 1500
 
 
+def test_coursework_figure_uses_larger_max_height_budget(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# 1 ПЕРВАЯ ГЛАВА\n\nТекст.\n\n"
+        "![Схема](screenshots/01-s1.png)\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    wp_extent = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
+    cy = None
+    for p in doc.paragraphs:
+        if p._element.find(".//" + qn("w:drawing")) is None:
+            continue
+        nxt = p._element.getnext()
+        if nxt is not None and (nxt.xpath("string()") or "").startswith("Рисунок 1.1"):
+            cy = int(p._element.find(".//" + wp_extent).get("cy"))
+    assert cy is not None and cy > 2_400_000
+
+
+

@@ -12,7 +12,7 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
 from tools.config import TitleFields, load_title_fields
-from tools.insert_figure import append_cloned_figure
+from tools.insert_figure import MAX_FIGURE_HEIGHT_EMU, append_cloned_figure
 from tools.parse_report import parse_report_md
 from tools.paths import assert_not_sample
 from tools.screenshot import load_manifest
@@ -1202,6 +1202,7 @@ def replace_body(
                 _fmt_num(fig_n),
                 title_fields.figure_caption,
                 proto.max_width_emu,
+                max_height_emu=4_200_000 if is_coursework else MAX_FIGURE_HEIGHT_EMU,
             )
         elif block.kind == "table":
             _note_object()
