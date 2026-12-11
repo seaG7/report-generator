@@ -60,8 +60,6 @@ def _collect_fits_word_impl(docx_path: Path) -> list[dict]:
             doc.Repaginate()
         except Exception:
             pass
-        page_h = float(doc.PageSetup.PageHeight)
-        bot = float(doc.PageSetup.BottomMargin)
         count = int(doc.Paragraphs.Count)
         for i in range(1, count):
             para = doc.Paragraphs(i)
@@ -88,6 +86,9 @@ def _collect_fits_word_impl(docx_path: Path) -> list[dict]:
             if fig_page <= prev_page:
                 continue
             try:
+                sec_ps = para.Range.Sections(1).PageSetup
+                page_h = float(sec_ps.PageHeight)
+                bot = float(sec_ps.BottomMargin)
                 cur_h_pt = float(para.Range.InlineShapes(1).Height)
             except Exception:
                 continue

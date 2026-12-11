@@ -80,6 +80,12 @@ def load_title_fields(path: Path) -> TitleFields:
         name: TitleField(find=item["find"], to=item["to"])
         for name, item in (data.get("fields") or {}).items()
     }
+    numbering = str(data.get("numbering") or "flat")
+    if numbering not in ("flat", "section"):
+        raise ValueError(f"Неизвестный numbering: {numbering!r}")
+    document_mode = str(data.get("document_mode") or "lab")
+    if document_mode not in ("lab", "coursework"):
+        raise ValueError(f"Неизвестный document_mode: {document_mode!r}")
     return TitleFields(
         fields=fields,
         body_start=BodyStart(type=btype, value=bval),
@@ -87,8 +93,8 @@ def load_title_fields(path: Path) -> TitleFields:
         table_caption=data.get("table_caption") or "Таблица {n} – {caption}",
         confirmed=bool(data.get("confirmed", False)),
         listing_caption=data.get("listing_caption") or "Листинг {n} — {caption}",
-        numbering=str(data.get("numbering") or "flat"),
-        document_mode=str(data.get("document_mode") or "lab"),
+        numbering=numbering,
+        document_mode=document_mode,
     )
 
 

@@ -324,4 +324,98 @@ def test_coursework_figure_uses_larger_max_height_budget(tmp_path: Path):
     assert cy is not None and cy > 2_400_000
 
 
+def test_emit_gap_preserves_heading_spacing_and_page_breaks(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# 1 ПЕРВАЯ ГЛАВА\n\n"
+        "Текст перед таблицей.\n\n"
+        "Таблица: Проба\n\n"
+        "| К1 | К2 |\n"
+        "| --- | --- |\n"
+        "| а | б |\n\n"
+        "## 1.1 Подраздел после таблицы\n\n"
+        "Ещё таблица.\n\n"
+        "Таблица: Вторая\n\n"
+        "| К1 | К2 |\n"
+        "| --- | --- |\n"
+        "| в | г |\n\n"
+        "# 2 ВТОРАЯ ГЛАВА\n\n"
+        "Текст второй главы.\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    h2 = next(p for p in doc.paragraphs if p.text.strip() == "1.1 Подраздел после таблицы")
+    h2_sp = h2._element.find(qn("w:pPr")).find(qn("w:spacing"))
+    assert int(h2_sp.get(qn("w:before"))) >= 850
+
+    h1_2 = next(p for p in doc.paragraphs if p.text.strip() == "2 ВТОРАЯ ГЛАВА")
+    h1_pPr = h1_2._element.find(qn("w:pPr"))
+    assert h1_pPr.find(qn("w:pageBreakBefore")) is not None
+    h1_sp = h1_pPr.find(qn("w:spacing"))
+    assert h1_sp is None or int(h1_sp.get(qn("w:before") or 0)) == 0
+
+
+def test_coursework_dash_list_has_tab_stop_and_tab(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nЗадачи:\n\n- первая задача списка;\n\n- вторая задача списка.\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    dash = next(p for p in doc.paragraphs if "первая задача списка" in p.text)
+    assert dash.text == "–\tпервая задача списка;"
+    pPr = dash._element.find(qn("w:pPr"))
+    ind = pPr.find(qn("w:ind"))
+    assert ind.get(qn("w:left")) == "1276"
+    assert ind.get(qn("w:hanging")) == "567"
+    tabs = pPr.find(qn("w:tabs"))
+    assert tabs is not None
+    assert any(t.get(qn("w:pos")) == "1276" for t in tabs.findall(qn("w:tab")))
+
+
+def test_load_title_fields_validates_coursework_options(tmp_path: Path):
+    import pytest
+    from tools.config import load_title_fields
+
+    ok_yaml = tmp_path / "ok.yaml"
+    ok_yaml.write_text(
+        "body_start:\n  type: section\n  value: 2\n"
+        "numbering: section\ndocument_mode: coursework\n",
+        encoding="utf-8",
+    )
+    tf = load_title_fields(ok_yaml)
+    assert tf.numbering == "section"
+    assert tf.document_mode == "coursework"
+
+    bad_mode = tmp_path / "bad_mode.yaml"
+    bad_mode.write_text(
+        "body_start:\n  type: section\n  value: 2\ndocument_mode: course_work\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="document_mode"):
+        load_title_fields(bad_mode)
+
+    bad_num = tmp_path / "bad_num.yaml"
+    bad_num.write_text(
+        "body_start:\n  type: section\n  value: 2\nnumbering: sections\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="numbering"):
+        load_title_fields(bad_num)
+
+
+def test_fit_figures_collect_uses_section_pagesetup_not_doc_pagesetup():
+    from pathlib import Path
+    import tools.fit_figures as ff
+
+    src = Path(ff.__file__).read_text(encoding="utf-8")
+    assert "doc.PageSetup" not in src
+    assert "Sections(1).PageSetup" in src
+
+
+
 

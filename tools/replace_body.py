@@ -365,6 +365,37 @@ def _set_p_indent(p_elem, *, left: str | None = None, first_line: str | None = N
         ind.set(qn("w:hanging"), hanging)
 
 
+def _apply_coursework_dash_tab(p_elem, tab_pos: str = "1276") -> None:
+    """Align coursework dash items by adding a left tab stop at tab_pos and splitting marker+space."""
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    for old_tabs in list(pPr.findall(qn("w:tabs"))):
+        pPr.remove(old_tabs)
+    tabs = OxmlElement("w:tabs")
+    tab_def = OxmlElement("w:tab")
+    tab_def.set(qn("w:val"), "left")
+    tab_def.set(qn("w:pos"), tab_pos)
+    tabs.append(tab_def)
+    pPr.append(tabs)
+    for t in p_elem.findall(".//" + qn("w:t")):
+        txt = t.text or ""
+        if txt[:2] in ("– ", "— ", "- "):
+            t.text = "–"
+            r = t.getparent()
+            if r is not None:
+                idx = list(r).index(t)
+                tab_el = OxmlElement("w:tab")
+                rest = OxmlElement("w:t")
+                rest.text = txt[2:]
+                if rest.text[:1].isspace() or rest.text[-1:].isspace():
+                    rest.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                r.insert(idx + 1, tab_el)
+                r.insert(idx + 2, rest)
+            break
+
+
 def _set_p_spacing(p_elem, *, before: str | None = None, after: str | None = None) -> None:
     pPr = p_elem.find(qn("w:pPr"))
     if pPr is None:
@@ -1027,9 +1058,20 @@ def replace_body(
 
     def _emit_gap(elem) -> None:
         nonlocal after_table
-        if after_table and elem is not None:
+        if not after_table or elem is None:
+            return
+        after_table = False
+        pPr = elem.find(qn("w:pPr"))
+        if pPr is not None and pPr.find(qn("w:pageBreakBefore")) is not None:
+            return
+        sp = pPr.find(qn("w:spacing")) if pPr is not None else None
+        cur = (
+            int(sp.get(qn("w:before")) or 0)
+            if (sp is not None and sp.get(qn("w:before")) is not None)
+            else 0
+        )
+        if cur < int(AFTER_TABLE_TWIPS):
             _set_space_before(elem, int(AFTER_TABLE_TWIPS))
-            after_table = False
 
     last_visual = None
 
@@ -1179,6 +1221,7 @@ def replace_body(
             )
             if is_coursework:
                 _set_p_indent(elem, left="1276", hanging="567")
+                _apply_coursework_dash_tab(elem, "1276")
             _emit_gap(elem)
         elif block.kind == "paragraph":
             _note_text()
