@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ class DiagramError(Exception):
 
 
 def _default_runner(cmd: list[str]) -> int:
-    return subprocess.run(cmd, check=False).returncode
+    return subprocess.run(cmd, check=False, shell=(os.name == "nt")).returncode
 
 
 def render_mermaid(
