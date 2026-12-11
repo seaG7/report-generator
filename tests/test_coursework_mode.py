@@ -520,6 +520,8 @@ def test_contents_heading_has_outline_lvl_9_to_prevent_self_inclusion(tmp_path: 
     pPr = toc_h._element.find(qn("w:pPr"))
     ol = pPr.find(qn("w:outlineLvl")) if pPr is not None else None
     assert ol is not None and ol.get(qn("w:val")) == "9"
+    ps = pPr.find(qn("w:pStyle")) if pPr is not None else None
+    assert ps is None or ps.get(qn("w:val")) not in {"1", "Heading1"}
 
 
 

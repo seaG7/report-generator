@@ -144,6 +144,54 @@ def _field_run(kind: str):
     return r
 
 
+def _detach_contents_heading_style(document, contents_p) -> None:
+    """Keep СОДЕРЖАНИЕ visual formatting while detaching it from Heading 1 / outlineLvl 0."""
+    cur_sid = _p_style(contents_p)
+    src_el = None
+    if cur_sid:
+        for st in document.styles._element.findall(qn("w:style")):
+            if st.get(qn("w:styleId")) == cur_sid:
+                src_el = st
+                break
+    toc_head = _ensure_style(document, "TOC Heading Custom", "TOCHeadingCustom")
+    th_el = toc_head._element
+    for tag in ("pPr", "rPr"):
+        for old in list(th_el.findall(qn(f"w:{tag}"))):
+            th_el.remove(old)
+    if src_el is not None:
+        src_ppr = src_el.find(qn("w:pPr"))
+        if src_ppr is not None:
+            cp = deepcopy(src_ppr)
+            for ol_old in list(cp.findall(qn("w:outlineLvl"))):
+                cp.remove(ol_old)
+            th_el.append(cp)
+        src_rpr = src_el.find(qn("w:rPr"))
+        if src_rpr is not None:
+            th_el.append(deepcopy(src_rpr))
+    th_ppr = th_el.find(qn("w:pPr"))
+    if th_ppr is None:
+        th_ppr = OxmlElement("w:pPr")
+        th_el.append(th_ppr)
+    ol_th = OxmlElement("w:outlineLvl")
+    ol_th.set(qn("w:val"), "9")
+    th_ppr.append(ol_th)
+
+    c_pPr = contents_p.find(qn("w:pPr"))
+    if c_pPr is None:
+        c_pPr = OxmlElement("w:pPr")
+        contents_p.insert(0, c_pPr)
+    for old_ps in list(c_pPr.findall(qn("w:pStyle"))):
+        c_pPr.remove(old_ps)
+    ps = OxmlElement("w:pStyle")
+    ps.set(qn("w:val"), "TOCHeadingCustom")
+    c_pPr.insert(0, ps)
+    for old_ol in list(c_pPr.findall(qn("w:outlineLvl"))):
+        c_pPr.remove(old_ol)
+    ol = OxmlElement("w:outlineLvl")
+    ol.set(qn("w:val"), "9")
+    c_pPr.append(ol)
+
+
 def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
     """Insert a Word-native TOC (SDT + TOC field) after the СОДЕРЖАНИЕ heading."""
     ensure_toc_styles(document, tab_pos_dxa)
@@ -157,15 +205,7 @@ def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
             break
     if contents_p is None:
         return
-    c_pPr = contents_p.find(qn("w:pPr"))
-    if c_pPr is None:
-        c_pPr = OxmlElement("w:pPr")
-        contents_p.insert(0, c_pPr)
-    for old_ol in list(c_pPr.findall(qn("w:outlineLvl"))):
-        c_pPr.remove(old_ol)
-    ol = OxmlElement("w:outlineLvl")
-    ol.set(qn("w:val"), "9")
-    c_pPr.append(ol)
+    _detach_contents_heading_style(document, contents_p)
     nxt = contents_p.getnext()
     while nxt is not None and (
         nxt.tag == qn("w:sdt")
