@@ -1,0 +1,220 @@
+from pathlib import Path
+from PIL import Image
+from docx import Document
+from docx.enum.section import WD_SECTION
+from docx.oxml.ns import qn
+from docx.shared import Inches
+
+from tests.fixtures_util import make_sample_docx
+from tools.config import BodyStart, TitleField, TitleFields
+from tools.replace_body import replace_body
+from tools.screenshot import mark_ok, register_image
+
+
+def _cw_tf() -> TitleFields:
+    return TitleFields(
+        fields={"student_name": TitleField("Петров Пётр Петрович", "student.full_name")},
+        body_start=BodyStart("heading_text", "ВВЕДЕНИЕ"),
+        figure_caption="Рисунок {n} — {caption}",
+        table_caption="Таблица {n} — {caption}",
+        confirmed=True,
+        listing_caption="Листинг {n} — {caption}",
+        numbering="section",
+        document_mode="coursework",
+    )
+
+
+def _make_two_section_sample(tmp_path: Path):
+    work = tmp_path / "cw"
+    shots = work / "screenshots"
+    work.mkdir(parents=True, exist_ok=True)
+    img1 = tmp_path / "fig1.png"
+    img2 = tmp_path / "fig2.png"
+    Image.new("RGB", (80, 40), (200, 30, 30)).save(img1)
+    Image.new("RGB", (80, 40), (30, 30, 200)).save(img2)
+    register_image(img1, shots, "Схема 1", "other", slug="s1")
+    register_image(img2, shots, "Схема 2", "other", slug="s2")
+    mark_ok(shots, "01-s1.png")
+    mark_ok(shots, "02-s2.png")
+
+    docx = work / "report.docx"
+    make_sample_docx(docx, image=img1)
+    doc = Document(str(docx))
+    # Replace first section content with Title + TZ and add second section for body
+    body = doc.element.body
+    for ch in list(body):
+        if ch.tag != qn("w:sectPr"):
+            body.remove(ch)
+    doc.add_paragraph("Титул: Петров Пётр Петрович")
+    doc.add_page_break()
+    doc.add_paragraph("ЗАДАНИЕ на выполнение курсовой работы")
+    sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
+    sec2.footer.is_linked_to_previous = False
+    sec2.footer.paragraphs[0].text = "SEC2_FOOTER"
+
+    doc.add_heading("ВВЕДЕНИЕ", level=1)
+    doc.add_paragraph("Старое введение.")
+    doc.add_heading("1 ЗАГОЛОВОК", level=1)
+    doc.add_heading("1.1 Подраздел", level=2)
+    b = doc.add_paragraph("Образец основного текста.")
+    b.paragraph_format.first_line_indent = doc.paragraphs[-1].paragraph_format.first_line_indent
+    p = doc.add_paragraph()
+    p.add_run().add_picture(str(img1), width=Inches(1.5))
+    cap = doc.add_paragraph("Рисунок 1.1 — Образец")
+    cap.runs[0].bold = True
+    doc.add_paragraph("Таблица 1.1 — Образец")
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Колонка 1"
+    tbl.cell(0, 1).text = "Колонка 2"
+    doc.save(str(docx))
+    return work, docx
+
+
+def test_replace_body_preserves_section1_and_appends_in_section2(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nАктуальность работы.\n\n"
+        "# 1 ИССЛЕДОВАНИЕ\n\nТекст главы.\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    assert len(doc.sections) == 2
+    assert doc.sections[1].footer.paragraphs[0].text == "SEC2_FOOTER"
+    joined = "\n".join(p.text for p in doc.paragraphs)
+    assert "Титул: Петров Пётр Петрович" in joined
+    assert "ЗАДАНИЕ на выполнение курсовой работы" in joined
+    assert "Старое введение." not in joined
+    assert "Актуальность работы." in joined
+    # Ensure СОДЕРЖАНИЕ appears after section 1 break, not before it
+    children = list(doc.element.body)
+    sec1_idx = next(
+        i for i, ch in enumerate(children)
+        if ch.tag == qn("w:p") and ch.find(".//" + qn("w:sectPr")) is not None
+    )
+    toc_idx = next(
+        i for i, ch in enumerate(children)
+        if ch.tag == qn("w:p") and "СОДЕРЖАНИЕ" in "".join(t.text or "" for t in ch.findall(".//" + qn("w:t")))
+    )
+    assert toc_idx > sec1_idx
+
+
+def test_section_numbering_resets_per_chapter_and_appendix(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nВводный текст.\n\n"
+        "# 1 ИССЛЕДОВАНИЕ ПРЕДМЕТНОЙ ОБЛАСТИ\n\n"
+        "Перед рисунком 1.1.\n\n"
+        "![Схема 1](screenshots/01-s1.png)\n\n"
+        "Перед таблицей 1.1.\n\n"
+        "Таблица: Сравнение аналогов\n\n"
+        "| Решение | Плюсы |\n| --- | --- |\n| X | Y |\n\n"
+        "# 2 ПРОЕКТИРОВАНИЕ\n\n"
+        "Перед рисунком 2.1.\n\n"
+        "![Схема 2](screenshots/02-s2.png)\n\n"
+        "Перед таблицей 2.1.\n\n"
+        "Таблица: Схема БД\n\n"
+        "| Поле | Тип |\n| --- | --- |\n| id | bigint |\n\n"
+        "# ПРИЛОЖЕНИЯ\n\n"
+        "Приложение А Листинг кода\n\n"
+        "# Приложение А — Листинг кода\n\n"
+        "Листинг: Фрагмент плагина\n\n"
+        "```php\n<?php echo 1;\n```\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    joined = "\n".join(p.text for p in doc.paragraphs)
+    assert "Рисунок 1.1 — Схема 1" in joined
+    assert "Таблица 1.1 — Сравнение аналогов" in joined
+    assert "Рисунок 2.1 — Схема 2" in joined
+    assert "Таблица 2.1 — Схема БД" in joined
+    assert "Листинг А.1 — Фрагмент плагина" in joined
+
+
+def test_h3_coursework_style_and_excluded_from_toc(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nТекст.\n\n"
+        "# 1 ИССЛЕДОВАНИЕ\n\n"
+        "## 1.1 Технологии\n\n"
+        "### 1.1.1 Выбор стека\n\n"
+        "Абзац пункта.\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    h3 = next(p for p in doc.paragraphs if p.text.strip() == "1.1.1 Выбор стека")
+    assert h3.style.name not in {"Heading 1", "Heading 2"}
+    rPr = h3.runs[0]._element.find(qn("w:rPr"))
+    assert rPr is not None and rPr.find(qn("w:sz")).get(qn("w:val")) == "28"
+    assert rPr.find(qn("w:b")) is not None
+    ind = h3._element.find(qn("w:pPr")).find(qn("w:ind"))
+    assert ind is not None and ind.get(qn("w:left")) == "709"
+
+    sdt = doc.element.body.find(qn("w:sdt"))
+    assert sdt is not None
+    toc_text = "".join(t.text or "" for t in sdt.findall(".//" + qn("w:t")))
+    assert "1 ИССЛЕДОВАНИЕ" in toc_text
+    assert "1.1 Технологии" in toc_text
+    assert "1.1.1 Выбор стека" not in toc_text
+
+
+def test_bibliography_subheaders_excluded_from_toc_and_entries_separate(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nТекст [1].\n\n"
+        "# СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ\n\n"
+        "## ВВЕДЕНИЕ\n\n"
+        "1. Первый источник.\n\n"
+        "2. Второй источник.\n\n"
+        "## 1. ГЛАВА 1. ИССЛЕДОВАНИЕ ПРЕДМЕТНОЙ ОБЛАСТИ\n\n"
+        "1.1. Третий источник.\n\n"
+        "1.2. Четвёртый источник.\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    sdt = doc.element.body.find(qn("w:sdt"))
+    toc_text = "".join(t.text or "" for t in sdt.findall(".//" + qn("w:t")))
+    assert "СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ" in toc_text
+    assert "1. ГЛАВА 1. ИССЛЕДОВАНИЕ ПРЕДМЕТНОЙ ОБЛАСТИ" not in toc_text
+
+    sub = next(p for p in doc.paragraphs if p.text.strip() == "1. ГЛАВА 1. ИССЛЕДОВАНИЕ ПРЕДМЕТНОЙ ОБЛАСТИ")
+    jc = sub._element.find(qn("w:pPr")).find(qn("w:jc"))
+    assert jc is not None and jc.get(qn("w:val")) == "center"
+    texts = [p.text.strip() for p in doc.paragraphs]
+    assert "1. Первый источник." in texts
+    assert "2. Второй источник." in texts
+    assert "1.1. Третий источник." in texts
+    assert "1.2. Четвёртый источник." in texts
+
+
+def test_appendix_two_line_header_and_section_reset(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nСм. Приложение А.\n\n"
+        "# ПРИЛОЖЕНИЯ\n\n"
+        "Приложение А Листинг кода\n\n"
+        "# Приложение А — Листинг кода\n\n"
+        "Листинг: Файл темы\n\n"
+        "```php\n<?php // test\n```\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    paras = doc.paragraphs
+    texts = [p.text.strip() for p in paras if p.text.strip()]
+    idx_a = texts.index("Приложение А")
+    assert texts[idx_a + 1] == "Листинг кода"
+    idx_pa = next(i for i, p in enumerate(paras) if p.text.strip() == "Приложение А")
+    p_a = paras[idx_pa]
+    p_title = paras[idx_pa + 1]
+    assert p_a._element.find(qn("w:pPr")).find(qn("w:pageBreakBefore")) is not None
+    assert p_a.runs[0]._element.find(qn("w:rPr")).find(qn("w:b")) is not None
+    assert p_title.runs[0]._element.find(qn("w:rPr")).find(qn("w:b")) is None

@@ -158,7 +158,7 @@ def collect_prototypes(document, start_elem=None) -> Prototypes:
     for level, name in ((1, "Heading 1"), (2, "Heading 2"), (3, "Heading 3")):
         if name in names:
             heading_styles[level] = name
-    section = document.sections[0]
+    section = document.sections[-1]
     max_width = int(section.page_width - section.left_margin - section.right_margin)
     body_style = "Normal" if "Normal" in names else (document.styles[0].name if document.styles else "Normal")
     return Prototypes(
@@ -329,15 +329,82 @@ def _set_run_sz(rPr, sz: str) -> None:
         el.set(qn("w:val"), sz)
 
 
-def _style_heading_run(p_elem, sz: str) -> None:
-    _ensure_run_bold(p_elem)
+def _style_heading_run(p_elem, sz: str, *, bold: bool = True) -> None:
+    if bold:
+        _ensure_run_bold(p_elem)
     for r in p_elem.findall(qn("w:r")):
         rPr = r.find(qn("w:rPr"))
         if rPr is None:
             rPr = OxmlElement("w:rPr")
             r.insert(0, rPr)
+        if not bold:
+            for tag in ("b", "bCs"):
+                for el in rPr.findall(qn(f"w:{tag}")):
+                    rPr.remove(el)
         _set_run_sz(rPr, sz)
         _set_run_fonts(rPr, "Times New Roman")
+
+
+def _set_p_indent(p_elem, *, left: str | None = None, first_line: str | None = None, hanging: str | None = None) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    ind = pPr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        pPr.append(ind)
+    for attr in ("left", "right", "firstLine", "hanging"):
+        if qn(f"w:{attr}") in ind.attrib:
+            del ind.attrib[qn(f"w:{attr}")]
+    if left is not None:
+        ind.set(qn("w:left"), left)
+    if first_line is not None:
+        ind.set(qn("w:firstLine"), first_line)
+    if hanging is not None:
+        ind.set(qn("w:hanging"), hanging)
+
+
+def _set_p_spacing(p_elem, *, before: str | None = None, after: str | None = None) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    sp = pPr.find(qn("w:spacing"))
+    if sp is None:
+        sp = OxmlElement("w:spacing")
+        pPr.append(sp)
+    if before is not None:
+        sp.set(qn("w:before"), before)
+    if after is not None:
+        sp.set(qn("w:after"), after)
+
+
+def _set_p_style(p_elem, style_id: str) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    st = pPr.find(qn("w:pStyle"))
+    if st is None:
+        st = OxmlElement("w:pStyle")
+        pPr.insert(0, st)
+    st.set(qn("w:val"), style_id)
+
+
+def _remove_p_style(p_elem) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        return
+    for st in list(pPr.findall(qn("w:pStyle"))):
+        pPr.remove(st)
+
+
+def _parse_appendix_heading(text: str) -> tuple[str, str] | None:
+    m = re.match(r"^Приложение\s+([А-ЯA-Z])(?:\s*[—–-]\s*(.+))?$", text.strip())
+    if not m:
+        return None
+    return m.group(1), (m.group(2) or "").strip()
 
 
 def _center_p(p_elem) -> None:
@@ -531,7 +598,7 @@ def _set_cell_text(tc, text: str) -> None:
 
 
 def _content_dxa(document) -> int:
-    section = document.sections[0]
+    section = document.sections[-1]
     return max(1, int((section.page_width - section.left_margin - section.right_margin) / 635))
 
 
@@ -840,7 +907,7 @@ def _uniform_grid(headers: list[str], rows: list[list[str]]) -> tuple[list[str],
     return hdr, data
 
 
-def _add_table(document, proto: Prototypes, caption: str, n: int, headers: list[str], rows: list[list[str]], template: str) -> None:
+def _add_table(document, proto: Prototypes, caption: str, n: int | str, headers: list[str], rows: list[list[str]], template: str) -> None:
     if proto.table is None:
         raise ComposeError("В эталоне нет образца таблицы")
     headers, data = _uniform_grid(headers, rows)
@@ -888,9 +955,27 @@ def replace_body(
     fig_n = 0
     tbl_n = 0
     lst_n = 0
+    current_sec = ""
+    in_bibliography = False
+    is_coursework = title_fields.document_mode == "coursework"
+    use_section_nums = title_fields.numbering == "section"
     after_table = False
     first_content_h1 = True
     first_numbered_h1 = True
+
+    def _fmt_num(n: int) -> int | str:
+        if use_section_nums and current_sec:
+            return f"{current_sec}.{n}"
+        return n
+
+    def _set_section(sec: str) -> None:
+        nonlocal current_sec, fig_n, tbl_n, lst_n
+        if sec != current_sec:
+            current_sec = sec
+            if use_section_nums:
+                fig_n = 0
+                tbl_n = 0
+                lst_n = 0
 
     def _emit_gap(elem) -> None:
         nonlocal after_table
@@ -917,7 +1002,69 @@ def replace_body(
             continue
         if block.kind == "heading":
             _note_text()
-            if block.level >= 2:
+            app = _parse_appendix_heading(block.text) if (is_coursework and block.level == 1) else None
+            if app is not None:
+                in_bibliography = False
+                letter, app_title = app
+                _set_section(letter)
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    f"Приложение {letter}",
+                    proto.body_style,
+                    keep_page_break=True,
+                    bold=True,
+                )
+                _remove_p_style(elem)
+                _center_p(elem)
+                _set_p_spacing(elem, before="0", after="0")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=True)
+                if app_title:
+                    title_elem = _add_cloned(
+                        document,
+                        proto.body_p,
+                        app_title,
+                        proto.body_style,
+                        keep_page_break=False,
+                        bold=False,
+                    )
+                    _remove_p_style(title_elem)
+                    _center_p(title_elem)
+                    _set_p_spacing(title_elem, before="0", after="240")
+                    _style_heading_run(title_elem, "28", bold=False)
+                _emit_gap(elem)
+            elif is_coursework and in_bibliography and block.level >= 2:
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    block.text.strip().upper(),
+                    proto.body_style,
+                    keep_page_break=False,
+                    bold=False,
+                )
+                _remove_p_style(elem)
+                _center_p(elem)
+                _set_p_spacing(elem, before="340", after="340")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=False)
+                _emit_gap(elem)
+            elif is_coursework and block.level >= 3:
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    block.text,
+                    proto.body_style,
+                    keep_page_break=False,
+                    bold=True,
+                )
+                _remove_p_style(elem)
+                _set_p_indent(elem, left="709")
+                _set_p_spacing(elem, before="850", after="567")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=True)
+                _emit_gap(elem)
+            elif block.level >= 2:
                 elem = _add_cloned(
                     document,
                     _first_elem(proto.h2_p, proto.h1_p),
@@ -927,7 +1074,22 @@ def replace_body(
                     bold=True,
                 )
                 _style_heading_run(elem, "32")
+                if is_coursework:
+                    _set_p_indent(elem, left="709")
+                    _set_p_spacing(elem, before="850", after="567")
+                    _ensure_keep_next(elem)
+                _emit_gap(elem)
             else:
+                norm_h1 = " ".join(block.text.strip().upper().split())
+                in_bibliography = (
+                    norm_h1.startswith("СПИСОК ИСПОЛЬЗОВАН")
+                    or norm_h1.startswith("СПИСОК ИСПОЛЬЗУЕМ")
+                )
+                m_sec = re.match(r"^(\d+)\b", block.text.strip())
+                if m_sec:
+                    _set_section(m_sec.group(1))
+                elif in_bibliography or norm_h1 in {"ВВЕДЕНИЕ", "ЗАКЛЮЧЕНИЕ", "ПРИЛОЖЕНИЯ"}:
+                    _set_section("")
                 unnumbered = _is_unnumbered_heading(block.text)
                 h_proto = (
                     _first_elem(proto.h1_center_p, proto.h1_p)
@@ -950,10 +1112,14 @@ def replace_body(
                 _style_heading_run(elem, "36")
                 if unnumbered:
                     _center_p(elem)
+                elif is_coursework:
+                    _set_p_indent(elem, left="709")
+                    _set_p_spacing(elem, before="0", after="567")
+                    _ensure_keep_next(elem)
                 first_content_h1 = False
                 if not unnumbered:
                     first_numbered_h1 = False
-            _emit_gap(elem)
+                _emit_gap(elem)
         elif block.kind == "dash":
             _note_text()
             elem = _add_cloned(
@@ -962,6 +1128,8 @@ def replace_body(
                 block.text,
                 proto.body_style,
             )
+            if is_coursework:
+                _set_p_indent(elem, left="1276", hanging="567")
             _emit_gap(elem)
         elif block.kind == "paragraph":
             _note_text()
@@ -982,7 +1150,7 @@ def replace_body(
                 proto.figure_caption_p,
                 _resolve_image(work_dir, block.path),
                 block.caption,
-                fig_n,
+                _fmt_num(fig_n),
                 title_fields.figure_caption,
                 proto.max_width_emu,
             )
@@ -993,7 +1161,7 @@ def replace_body(
                 document,
                 proto,
                 block.caption,
-                tbl_n,
+                _fmt_num(tbl_n),
                 block.headers,
                 block.rows,
                 title_fields.table_caption,
@@ -1007,7 +1175,7 @@ def replace_body(
                 else:
                     lst_n += 1
                     cap_text = title_fields.listing_caption.format(
-                        n=lst_n, caption=block.caption
+                        n=_fmt_num(lst_n), caption=block.caption
                     )
                 _emit_listing_caption(document, proto, cap_text)
             _add_code(document, block.text, proto)

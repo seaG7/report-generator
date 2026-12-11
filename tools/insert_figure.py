@@ -128,7 +128,7 @@ def append_cloned_figure(
     proto_cap,
     png_path: Path,
     caption: str,
-    n: int,
+    n: int | str,
     template: str,
     max_width_emu: int,
 ) -> None:

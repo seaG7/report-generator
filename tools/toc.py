@@ -75,7 +75,13 @@ def _bookmark_heading(p_elem, name: str, bid: str) -> None:
     p_elem.append(end)
 
 
-def _toc_entry_paragraph(text: str, level: int, bookmark: str, page_hint: str = "1"):
+def _toc_entry_paragraph(
+    text: str,
+    level: int,
+    bookmark: str,
+    page_hint: str = "1",
+    tab_pos_dxa: int = 9356,
+):
     p = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
     pStyle = OxmlElement("w:pStyle")
@@ -85,7 +91,7 @@ def _toc_entry_paragraph(text: str, level: int, bookmark: str, page_hint: str = 
     tab = OxmlElement("w:tab")
     tab.set(qn("w:val"), "right")
     tab.set(qn("w:leader"), "dot")
-    tab.set(qn("w:pos"), "9356")
+    tab.set(qn("w:pos"), str(tab_pos_dxa))
     tabs.append(tab)
     pPr.append(tabs)
     p.append(pPr)
@@ -218,7 +224,7 @@ def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
     content.append(begin_p)
 
     for text, level, name in headings:
-        content.append(_toc_entry_paragraph(text, level, name))
+        content.append(_toc_entry_paragraph(text, level, name, tab_pos_dxa=tab_pos_dxa))
 
     end_p = OxmlElement("w:p")
     end_p.append(_field_run("end"))
