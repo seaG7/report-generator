@@ -21,7 +21,7 @@ class FitError(Exception):
     pass
 
 
-_CAP = re.compile(r"^Рисунок\s+(\d+)\b")
+_CAP = re.compile(r"^Рисунок\s+(\d+(?:\.\d+)*|[А-ЯA-Z]\.\d+)\b")
 WD_ACTIVE_END_PAGE = 3
 WD_VERTICAL_POS_PAGE = 6
 EMU_PER_PT = 12700
@@ -99,7 +99,7 @@ def _collect_fits_word_impl(docx_path: Path) -> list[dict]:
                 continue
             if target_cy >= cur_cy - EMU_PER_PT * 2:
                 continue
-            fits.append({"n": int(m.group(1)), "cy": target_cy})
+            fits.append({"n": m.group(1), "cy": target_cy})
             break
     finally:
         if doc is not None:
@@ -120,7 +120,7 @@ def _apply_fits(docx_path: Path, fits: list[dict]) -> int:
         return 0
     document = Document(str(docx_path))
     applied = 0
-    wanted = {int(s["n"]): int(s["cy"]) for s in fits}
+    wanted = {str(s["n"]): int(s["cy"]) for s in fits}
     body = list(document.element.body)
     for idx, child in enumerate(body):
         if etree.QName(child).localname != "p":
@@ -129,7 +129,7 @@ def _apply_fits(docx_path: Path, fits: list[dict]) -> int:
         m = _CAP.match(text)
         if not m:
             continue
-        n = int(m.group(1))
+        n = m.group(1)
         if n not in wanted:
             continue
         prev = body[idx - 1] if idx else None

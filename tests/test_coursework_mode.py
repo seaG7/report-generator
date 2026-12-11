@@ -218,3 +218,62 @@ def test_appendix_two_line_header_and_section_reset(tmp_path: Path):
     assert p_a._element.find(qn("w:pPr")).find(qn("w:pageBreakBefore")) is not None
     assert p_a.runs[0]._element.find(qn("w:rPr")).find(qn("w:b")) is not None
     assert p_title.runs[0]._element.find(qn("w:rPr")).find(qn("w:b")) is None
+
+
+def test_continue_tables_dotted_caption_n_and_apply_splits(tmp_path: Path):
+    from tools.continue_tables import _apply_splits, _caption_n
+
+    assert _caption_n("Таблица 1.2 — Стек технологий") == "1.2"
+    assert _caption_n("Таблица А.1 — Матрица") == "А.1"
+
+    doc = Document()
+    doc.add_paragraph("Таблица 1.2 — Стек")
+    tbl = doc.add_table(rows=4, cols=2)
+    for i, row in enumerate(tbl.rows):
+        row.cells[0].text = "Критерий" if i == 0 else f"k-{i}"
+        row.cells[1].text = "Значение" if i == 0 else f"v-{i}"
+    path = tmp_path / "split.docx"
+    doc.save(path)
+
+    applied = _apply_splits(path, [{"ti": 0, "split_row": 2, "n": "1.2"}])
+    assert applied == 1
+    out = Document(str(path))
+    texts = [p.text.strip() for p in out.paragraphs]
+    assert "Продолжение Таблицы 1.2" in texts
+
+
+def test_fit_figures_dotted_caption_apply(tmp_path: Path):
+    from tools.fit_figures import _apply_fits
+
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# ВВЕДЕНИЕ\n\nТекст.\n\n"
+        "# 1 ПЕРВАЯ ГЛАВА\n\nПеред рисунком 1.1.\n\n"
+        "![Первый](screenshots/01-s1.png)\n\n"
+        "Перед рисунком 1.2.\n\n"
+        "![Второй](screenshots/02-s2.png)\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    wp_extent = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
+
+    def _cy_for(cap_prefix: str) -> int:
+        for p in doc.paragraphs:
+            if p._element.find(".//" + qn("w:drawing")) is None:
+                continue
+            nxt = p._element.getnext()
+            if nxt is not None and (nxt.xpath("string()") or "").startswith(cap_prefix):
+                return int(p._element.find(".//" + wp_extent).get("cy"))
+        raise AssertionError(f"not found: {cap_prefix}")
+
+    cy11_0 = _cy_for("Рисунок 1.1")
+    cy12_0 = _cy_for("Рисунок 1.2")
+    target = max(1, cy12_0 // 2)
+    assert _apply_fits(docx, [{"n": "1.2", "cy": target}]) == 1
+
+    doc = Document(str(docx))
+    assert _cy_for("Рисунок 1.1") == cy11_0
+    assert _cy_for("Рисунок 1.2") == target
+

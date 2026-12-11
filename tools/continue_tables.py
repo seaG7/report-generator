@@ -23,13 +23,13 @@ class ContinueError(Exception):
     pass
 
 
-_CAP_N = re.compile(r"(?:Таблица|Таблицы)\s+(\d+)")
+_CAP_N = re.compile(r"(?:Таблица|Таблицы)\s+(\d+(?:\.\d+)*|[А-ЯA-Z]\.\d+)")
 WD_ACTIVE_END_PAGE = 3
 
 
-def _caption_n(text: str) -> int | None:
+def _caption_n(text: str) -> str | None:
     m = _CAP_N.search(text or "")
-    return int(m.group(1)) if m else None
+    return m.group(1) if m else None
 
 
 def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
@@ -64,7 +64,7 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
                 continue
             pos = int(tbl.Range.Start)
             chunk = doc.Range(max(0, pos - 500), pos).Text
-            n = _caption_n(chunk) or ti
+            n = _caption_n(chunk) or str(ti)
             splits.append({"ti": ti - 1, "split_row": split_at - 1, "n": n})
     finally:
         if doc is not None:
@@ -80,7 +80,7 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
     return splits
 
 
-def _continuation_paragraph(n: int):
+def _continuation_paragraph(n: int | str):
     p = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
     pPr.append(OxmlElement("w:keepNext"))
@@ -104,7 +104,7 @@ def _continuation_paragraph(n: int):
     return p
 
 
-def _split_tbl_at(tbl, split_row: int, n: int) -> None:
+def _split_tbl_at(tbl, split_row: int, n: int | str) -> None:
     trs = tbl.findall(qn("w:tr"))
     if split_row <= 1 or split_row >= len(trs):
         return
