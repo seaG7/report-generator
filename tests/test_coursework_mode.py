@@ -279,3 +279,27 @@ def test_fit_figures_dotted_caption_apply(tmp_path: Path):
     assert _cy_for("Рисунок 1.1") == cy11_0
     assert _cy_for("Рисунок 1.2") == target
 
+
+def test_table_column_width_protects_longest_single_word(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text(
+        "# 1 ИССЛЕДОВАНИЕ\n\n"
+        "Таблица: Сравнение сервисов\n\n"
+        "| Имя | Формат | Аудитория | Функции | Язык | Доступ |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Скороговорун | Мобильное ПО | Справочник скороговорок и орфоэпия для широкой аудитории РФ | Нет автоматического разбора темпа, пауз и согласных | Только русский язык в базе текстов | Требует установки клиента и создания профиля |\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    doc = Document(str(docx))
+    tbl = doc.tables[-1]
+    widths = [
+        int(col.get(qn("w:w")))
+        for col in tbl._element.find(qn("w:tblGrid")).findall(qn("w:gridCol"))
+    ]
+    tbl_w = int(tbl._element.find(qn("w:tblPr")).find(qn("w:tblW")).get(qn("w:w")))
+    assert sum(widths) == tbl_w
+    assert widths[0] >= 1500
+
+

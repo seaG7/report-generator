@@ -737,25 +737,61 @@ def _set_cell_white(tc) -> None:
     shd.set(qn("w:fill"), "FFFFFF")
 
 
-def _normalize_col_widths(widths: list[int], total: int, min_dxa: int) -> list[int]:
+def _normalize_col_widths(widths: list[int], total: int, min_dxa: int | list[int]) -> list[int]:
+    """Clamp column widths to per-column minimums and normalize their sum to total."""
     n = len(widths)
     if n == 0 or total <= 0:
         return widths
-    min_dxa = max(200, min(min_dxa, total // max(n * 2, 1)))
-    widths = [max(min_dxa, int(w)) for w in widths]
+    if isinstance(min_dxa, int):
+        mins = [max(200, min(min_dxa, total // max(n * 2, 1)))] * n
+    else:
+        mins = [max(200, int(m)) for m in min_dxa]
+        budget = int(total * 0.9)
+        if sum(mins) > budget and sum(mins) > 0:
+            scale = budget / sum(mins)
+            mins = [max(200, int(m * scale)) for m in mins]
+    widths = [max(mins[i], int(widths[i])) for i in range(n)]
+    if sum(widths) != total:
+        extra = total - sum(mins)
+        slack = [max(0, widths[i] - mins[i]) for i in range(n)]
+        slack_sum = sum(slack)
+        if extra >= 0 and slack_sum > 0:
+            widths = [mins[i] + int(extra * slack[i] / slack_sum) for i in range(n)]
+        elif extra >= 0:
+            widths = [mins[i] + extra // n for i in range(n)]
+        else:
+            s = sum(widths)
+            widths = [max(200, int(w * total / s)) for w in widths]
     diff = total - sum(widths)
-    idx = max(range(n), key=lambda i: widths[i])
-    widths[idx] = max(min_dxa, widths[idx] + diff)
-    s = sum(widths)
-    if s != total and s > 0:
-        widths = [max(min_dxa, int(w * total / s)) for w in widths]
-        widths[-1] += total - sum(widths)
-        if widths[-1] < min_dxa:
-            steal = min_dxa - widths[-1]
-            widths[-1] = min_dxa
-            j = max(range(n - 1), key=lambda i: widths[i]) if n > 1 else 0
-            widths[j] = max(min_dxa, widths[j] - steal)
+    if diff != 0:
+        idx = max(range(n), key=lambda i: widths[i] - mins[i])
+        widths[idx] = max(200, widths[idx] + diff)
     return [max(1, int(w)) for w in widths]
+
+
+def _content_col_min_widths(
+    headers: list[str], rows: list[list[str]], ncols: int, width_dxa: int
+) -> list[int]:
+    """Estimate minimum column widths in dxa so single unbreakable tokens do not wrap mid-word."""
+    base_floor = max(950, width_dxa // max(ncols * 8, 1))
+    cap_floor = max(base_floor, int(width_dxa * 0.35))
+    mins: list[int] = []
+    for i in range(ncols):
+        max_tok = 0
+        cells = ([headers[i]] if i < len(headers) else []) + [
+            row[i] for row in rows if i < len(row)
+        ]
+        for raw in cells:
+            cell = raw.strip()
+            if cell.startswith("http"):
+                max_tok = max(max_tok, min(len(cell), 14))
+                continue
+            for tok in re.split(r"[\s/\-]+", cell):
+                if tok:
+                    max_tok = max(max_tok, len(tok))
+        est = max_tok * 125 + 260
+        mins.append(max(base_floor, min(cap_floor, est)))
+    return mins
 
 
 def _content_col_weights(headers: list[str], rows: list[list[str]], ncols: int) -> list[int]:
@@ -777,6 +813,7 @@ def _fit_table_width(
     width_dxa: int,
     ncols: int,
     col_weights: list[int] | None = None,
+    min_widths: list[int] | None = None,
 ) -> None:
     tblPr = tbl.find(qn("w:tblPr"))
     if tblPr is None:
@@ -797,12 +834,14 @@ def _fit_table_width(
     old = []
     if grid is not None:
         old = [int(col.get(qn("w:w") or "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}w") or 0) for col in grid.findall(qn("w:gridCol"))]
+    min_dxa: int | list[int]
     if col_weights is not None and len(col_weights) == ncols and sum(max(w, 1) for w in col_weights) > 0:
         total_w = sum(max(w, 1) for w in col_weights)
-        min_dxa = max(950, width_dxa // max(ncols * 8, 1))
-        widths = [max(min_dxa, int(width_dxa * max(w, 1) / total_w)) for w in col_weights]
-        cap = max(min_dxa, int(width_dxa * (0.42 if ncols >= 5 else 0.45)))
-        widths = [min(w, cap) for w in widths]
+        floor = max(950, width_dxa // max(ncols * 8, 1))
+        min_dxa = min_widths if (min_widths is not None and len(min_widths) == ncols) else floor
+        widths = [max(min_dxa[i] if isinstance(min_dxa, list) else min_dxa, int(width_dxa * max(col_weights[i], 1) / total_w)) for i in range(ncols)]
+        cap = max(floor, int(width_dxa * (0.42 if ncols >= 5 else 0.45)))
+        widths = [min(max(min_dxa[i] if isinstance(min_dxa, list) else min_dxa, cap), w) for i, w in enumerate(widths)]
     elif len(old) == ncols and sum(old) > 0:
         total_w = sum(old)
         widths = [max(200, int(w * width_dxa / total_w)) for w in old]
@@ -882,7 +921,13 @@ def _finish_data_table(tbl, headers: list[str], rows: list[list[str]], width_dxa
     ncols = len(tr0[0].findall(qn("w:tc"))) if tr0 else max(
         (len(headers) if headers else 0), max((len(r) for r in rows), default=0), 1
     )
-    _fit_table_width(tbl, width_dxa, ncols, col_weights=_content_col_weights(headers, rows, ncols))
+    _fit_table_width(
+        tbl,
+        width_dxa,
+        ncols,
+        col_weights=_content_col_weights(headers, rows, ncols),
+        min_widths=_content_col_min_widths(headers, rows, ncols, width_dxa),
+    )
     trs = tbl.findall(qn("w:tr"))
     for i, tr in enumerate(trs):
         trPr = tr.find(qn("w:trPr"))
