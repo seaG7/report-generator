@@ -463,6 +463,53 @@ def test_fit_figures_reserves_extra_height_for_multiline_captions():
     assert _caption_reserve_pt(long_cap) >= 44
 
 
+def test_fit_figures_rolls_back_shrink_when_figure_stays_on_next_page(tmp_path: Path, monkeypatch):
+    import tools.fit_figures as ff
+
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text("# 1 ГЛАВА\n\nТекст.\n\n![Схема](screenshots/01-s1.png)\n", encoding="utf-8")
+    replace_body(docx, md, _cw_tf(), work)
+
+    wp_extent = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
+
+    def _get_cy() -> int:
+        d = Document(str(docx))
+        return int(d.paragraphs[-2]._element.find(".//" + wp_extent).get("cy"))
+
+    orig_cy = _get_cy()
+    monkeypatch.setattr(ff, "word_available", lambda: True)
+    monkeypatch.setattr(ff, "_collect_fits", lambda _p: [{"n": "1.1", "cy": 1_500_000}])
+
+    assert ff.fit_figures(docx) == 0
+    assert _get_cy() == orig_cy
+
+
+def test_fit_figures_keeps_shrink_when_figure_fits_on_previous_page(tmp_path: Path, monkeypatch):
+    import tools.fit_figures as ff
+
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text("# 1 ГЛАВА\n\nТекст.\n\n![Схема](screenshots/01-s1.png)\n", encoding="utf-8")
+    replace_body(docx, md, _cw_tf(), work)
+
+    wp_extent = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
+    calls = {"n": 0}
+
+    def _collect(_p):
+        calls["n"] += 1
+        return [{"n": "1.1", "cy": 1_500_000}] if calls["n"] == 1 else []
+
+    monkeypatch.setattr(ff, "word_available", lambda: True)
+    monkeypatch.setattr(ff, "_collect_fits", _collect)
+
+    assert ff.fit_figures(docx) == 1
+    d = Document(str(docx))
+    cy = int(d.paragraphs[-2]._element.find(".//" + wp_extent).get("cy"))
+    assert cy == 1_500_000
+
+
+
 
 
 

@@ -25,7 +25,7 @@ _CAP = re.compile(r"^Рисунок\s+(\d+(?:\.\d+)*|[А-ЯA-Z]\.\d+)\b")
 WD_ACTIVE_END_PAGE = 3
 WD_VERTICAL_POS_PAGE = 6
 EMU_PER_PT = 12700
-MIN_FIGURE_HEIGHT_EMU = 800_000  # ~2.2 cm
+MIN_FIGURE_HEIGHT_EMU = 1_300_000  # ~3.6 cm minimum readable figure height
 RESERVE_PT = 28  # caption line + spacing around the figure block
 SAFETY_PT = 6
 
@@ -181,14 +181,28 @@ def fit_figures(docx_path: Path) -> int:
     if not word_available():
         return 0
     total = 0
+    rejected: set[str] = set()
     for _ in range(8):
-        fits = _collect_fits(docx_path)
+        fits = [f for f in _collect_fits(docx_path) if str(f["n"]) not in rejected]
         if not fits:
             break
-        applied = _apply_fits(docx_path, fits[:1])
-        if applied <= 0:
-            break
-        total += applied
+        cand = fits[0]
+        n_key = str(cand["n"])
+        snapshot = docx_path.read_bytes()
+        settled = False
+        for _attempt in range(3):
+            if _apply_fits(docx_path, [cand]) <= 0:
+                break
+            after = [f for f in _collect_fits(docx_path) if str(f["n"]) == n_key]
+            if not after:
+                settled = True
+                break
+            cand = after[0]
+        if settled:
+            total += 1
+        else:
+            docx_path.write_bytes(snapshot)
+            rejected.add(n_key)
     return total
 
 
