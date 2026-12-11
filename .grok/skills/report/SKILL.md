@@ -7,6 +7,8 @@ description: Run the lab-report factory. User dumps PDFs into subjects/<slug>/ (
 
 Сессия и все команды — из корня репо (`AGENTS.md`, `tools/`). Не запускать пайплайн, пока cwd не корень. Эталон `sample.docx` не писать. Word не собирать с нуля и не через Composio.
 
+Если задача — **курсовая работа** (РТУ МИРЭА), дополнительно прочитайте и соблюдайте подскилл `.grok/skills/coursework/SKILL.md` (`numbering: section`, `document_mode: coursework`, две секции Word для титульника и ТЗ).
+
 Пользователь **не сортирует файлы и не прикладывает PDF в чат**. Всё лежит прямо в `subjects/<предмет>/`: задание, лекции, слайды — одним ворохом.
 
 Не создавать inbox/lectures/materials. Не просить разложить PDF по папкам.
