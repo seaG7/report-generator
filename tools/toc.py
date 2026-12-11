@@ -157,6 +157,15 @@ def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
             break
     if contents_p is None:
         return
+    c_pPr = contents_p.find(qn("w:pPr"))
+    if c_pPr is None:
+        c_pPr = OxmlElement("w:pPr")
+        contents_p.insert(0, c_pPr)
+    for old_ol in list(c_pPr.findall(qn("w:outlineLvl"))):
+        c_pPr.remove(old_ol)
+    ol = OxmlElement("w:outlineLvl")
+    ol.set(qn("w:val"), "9")
+    c_pPr.append(ol)
     nxt = contents_p.getnext()
     while nxt is not None and (
         nxt.tag == qn("w:sdt")

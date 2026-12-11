@@ -509,6 +509,20 @@ def test_fit_figures_keeps_shrink_when_figure_fits_on_previous_page(tmp_path: Pa
     assert cy == 1_500_000
 
 
+def test_contents_heading_has_outline_lvl_9_to_prevent_self_inclusion(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text("# 1 ПЕРВАЯ ГЛАВА\n\nТекст.\n", encoding="utf-8")
+    replace_body(docx, md, _cw_tf(), work)
+
+    doc = Document(str(docx))
+    toc_h = next(p for p in doc.paragraphs if p.text.strip() == "СОДЕРЖАНИЕ")
+    pPr = toc_h._element.find(qn("w:pPr"))
+    ol = pPr.find(qn("w:outlineLvl")) if pPr is not None else None
+    assert ol is not None and ol.get(qn("w:val")) == "9"
+
+
+
 
 
 
