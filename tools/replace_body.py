@@ -746,9 +746,8 @@ def _normalize_col_widths(widths: list[int], total: int, min_dxa: int | list[int
         mins = [max(200, min(min_dxa, total // max(n * 2, 1)))] * n
     else:
         mins = [max(200, int(m)) for m in min_dxa]
-        budget = int(total * 0.9)
-        if sum(mins) > budget and sum(mins) > 0:
-            scale = budget / sum(mins)
+        if sum(mins) > total and sum(mins) > 0:
+            scale = total / sum(mins)
             mins = [max(200, int(m * scale)) for m in mins]
     widths = [max(mins[i], int(widths[i])) for i in range(n)]
     if sum(widths) != total:
@@ -789,7 +788,7 @@ def _content_col_min_widths(
             for tok in re.split(r"[\s/\-]+", cell):
                 if tok:
                     max_tok = max(max_tok, len(tok))
-        est = max_tok * 125 + 260
+        est = max_tok * 130 + 280
         mins.append(max(base_floor, min(cap_floor, est)))
     return mins
 
