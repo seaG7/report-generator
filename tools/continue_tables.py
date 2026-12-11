@@ -81,15 +81,30 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
 
 
 def _continuation_paragraph(n: int | str):
+    """Build the left-aligned italic TNR paragraph 'Продолжение Таблицы {n}' with zero indent."""
     p = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
     pPr.append(OxmlElement("w:keepNext"))
     jc = OxmlElement("w:jc")
     jc.set(qn("w:val"), "left")
     pPr.append(jc)
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "0")
+    ind.set(qn("w:firstLine"), "0")
+    pPr.append(ind)
+    sp = OxmlElement("w:spacing")
+    sp.set(qn("w:before"), "0")
+    sp.set(qn("w:after"), "0")
+    sp.set(qn("w:line"), "240")
+    sp.set(qn("w:lineRule"), "auto")
+    pPr.append(sp)
     p.append(pPr)
     r = OxmlElement("w:r")
     rPr = OxmlElement("w:rPr")
+    rFonts = OxmlElement("w:rFonts")
+    for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+        rFonts.set(qn(f"w:{attr}"), "Times New Roman")
+    rPr.append(rFonts)
     rPr.append(OxmlElement("w:i"))
     rPr.append(OxmlElement("w:iCs"))
     sz = OxmlElement("w:sz")

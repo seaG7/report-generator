@@ -30,6 +30,14 @@ RESERVE_PT = 28  # caption line + spacing around the figure block
 SAFETY_PT = 6
 
 
+def _caption_reserve_pt(caption: str) -> int:
+    """Reserve extra vertical space when a figure caption wraps across multiple lines."""
+    lines = max(1, (len((caption or "").strip()) + 54) // 55)
+    if lines <= 1:
+        return RESERVE_PT
+    return max(RESERVE_PT, 12 + lines * 18)
+
+
 def _para_bottom_pt(para) -> tuple[int, float]:
     rng = para.Range.Duplicate
     start, end = int(rng.Start), int(rng.End)
@@ -93,13 +101,17 @@ def _collect_fits_word_impl(docx_path: Path) -> list[dict]:
             except Exception:
                 continue
             leftover_pt = page_h - bot - prev_bottom
-            target_pt = leftover_pt - RESERVE_PT - SAFETY_PT
+            target_pt = leftover_pt - _caption_reserve_pt(cap) - SAFETY_PT
             target_cy = int(target_pt * EMU_PER_PT)
             cur_cy = int(cur_h_pt * EMU_PER_PT)
             if target_cy < MIN_FIGURE_HEIGHT_EMU:
                 continue
             if target_cy >= cur_cy - EMU_PER_PT * 2:
-                continue
+                # Word can keep a figure on the next page by 1-2 lines due to keepNext; step down slightly
+                step_cy = cur_cy - 18 * EMU_PER_PT
+                if step_cy < MIN_FIGURE_HEIGHT_EMU:
+                    continue
+                target_cy = step_cy
             fits.append({"n": m.group(1), "cy": target_cy})
             break
     finally:

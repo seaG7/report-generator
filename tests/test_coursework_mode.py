@@ -441,6 +441,29 @@ def test_cloned_body_paragraph_strips_inherited_breaks_and_prooferr(tmp_path: Pa
     assert p1._element.findall(qn("w:proofErr")) == []
 
 
+def test_continuation_paragraph_has_zero_indent_and_tnr_font():
+    from tools.continue_tables import _continuation_paragraph
+
+    p = _continuation_paragraph("1.1")
+    pPr = p.find(qn("w:pPr"))
+    ind = pPr.find(qn("w:ind"))
+    assert ind is not None
+    assert ind.get(qn("w:firstLine")) == "0"
+    assert ind.get(qn("w:left")) == "0"
+    rFonts = p.find(qn("w:r")).find(qn("w:rPr")).find(qn("w:rFonts"))
+    assert rFonts is not None
+    assert rFonts.get(qn("w:ascii")) == "Times New Roman"
+
+
+def test_fit_figures_reserves_extra_height_for_multiline_captions():
+    from tools.fit_figures import RESERVE_PT, _caption_reserve_pt
+
+    assert _caption_reserve_pt("Рисунок 1.1 — Короткая подпись") == RESERVE_PT
+    long_cap = "Рисунок 1.1 — Функциональное позиционирование веб-приложения «Речемер» («Дикторика»)"
+    assert _caption_reserve_pt(long_cap) >= 44
+
+
+
 
 
 
