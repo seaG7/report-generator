@@ -408,6 +408,10 @@ def _parse_appendix_heading(text: str) -> tuple[str, str] | None:
 
 
 def _center_p(p_elem) -> None:
+    _set_p_jc(p_elem, "center")
+
+
+def _set_p_jc(p_elem, val: str) -> None:
     pPr = p_elem.find(qn("w:pPr"))
     if pPr is None:
         pPr = OxmlElement("w:pPr")
@@ -417,7 +421,7 @@ def _center_p(p_elem) -> None:
     if jc is None:
         jc = OxmlElement("w:jc")
         pPr.append(jc)
-    jc.set(qn("w:val"), "center")
+    jc.set(qn("w:val"), val)
 
 
 def _is_unnumbered_heading(text: str) -> bool:
@@ -795,9 +799,9 @@ def _fit_table_width(
         old = [int(col.get(qn("w:w") or "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}w") or 0) for col in grid.findall(qn("w:gridCol"))]
     if col_weights is not None and len(col_weights) == ncols and sum(max(w, 1) for w in col_weights) > 0:
         total_w = sum(max(w, 1) for w in col_weights)
-        min_dxa = max(1600 if ncols >= 5 else 1400, width_dxa // max(ncols * 6, 1))
+        min_dxa = max(950, width_dxa // max(ncols * 8, 1))
         widths = [max(min_dxa, int(width_dxa * max(w, 1) / total_w)) for w in col_weights]
-        cap = max(min_dxa, int(width_dxa * (0.45 if ncols >= 5 else 0.5)))
+        cap = max(min_dxa, int(width_dxa * (0.42 if ncols >= 5 else 0.45)))
         widths = [min(w, cap) for w in widths]
     elif len(old) == ncols and sum(old) > 0:
         total_w = sum(old)
@@ -1059,6 +1063,7 @@ def replace_body(
                     bold=True,
                 )
                 _remove_p_style(elem)
+                _set_p_jc(elem, "left")
                 _set_p_indent(elem, left="709")
                 _set_p_spacing(elem, before="850", after="567")
                 _ensure_keep_next(elem)

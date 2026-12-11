@@ -154,6 +154,8 @@ def test_h3_coursework_style_and_excluded_from_toc(tmp_path: Path):
     assert rPr.find(qn("w:b")) is not None
     ind = h3._element.find(qn("w:pPr")).find(qn("w:ind"))
     assert ind is not None and ind.get(qn("w:left")) == "709"
+    jc = h3._element.find(qn("w:pPr")).find(qn("w:jc"))
+    assert jc is not None and jc.get(qn("w:val")) == "left"
 
     sdt = doc.element.body.find(qn("w:sdt"))
     assert sdt is not None

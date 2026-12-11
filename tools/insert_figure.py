@@ -9,6 +9,7 @@ from PIL import Image
 
 EMU_PER_INCH = 914400
 A_BLIP = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+A_SRCRECT = "{http://schemas.openxmlformats.org/drawingml/2006/main}srcRect"
 R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 WP_EXTENT = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent"
 A_EXT = "{http://schemas.openxmlformats.org/drawingml/2006/main}ext"
@@ -107,6 +108,11 @@ def _keep_figure_with_caption(figure_p, caption_p) -> None:
 
 
 def _set_caption_text(p_elem, text: str) -> None:
+    for tag in ("fldChar", "instrText"):
+        for el in list(p_elem.findall(".//" + qn(f"w:{tag}"))):
+            parent = el.getparent()
+            if parent is not None:
+                parent.remove(el)
     nodes = p_elem.findall(".//" + qn("w:t"))
     if not nodes:
         r = p_elem.makeelement(qn("w:r"), {})
@@ -119,7 +125,9 @@ def _set_caption_text(p_elem, text: str) -> None:
     if "{http://www.w3.org/XML/1998/namespace}space" in nodes[0].attrib or text[:1].isspace() or text[-1:].isspace():
         nodes[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
     for node in nodes[1:]:
-        node.text = ""
+        parent = node.getparent()
+        if parent is not None:
+            parent.remove(node)
 
 
 def append_cloned_figure(
@@ -135,6 +143,21 @@ def append_cloned_figure(
     rel_id = add_image_rel(document, png_path)
     cx, cy = image_extent_emus(png_path, max_width_emu)
     new_p = deepcopy(proto_p)
+    for sr in list(new_p.findall(".//" + A_SRCRECT)):
+        parent = sr.getparent()
+        if parent is not None:
+            parent.remove(sr)
+    pPr = new_p.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        new_p.insert(0, pPr)
+    for ind in list(pPr.findall(qn("w:ind"))):
+        pPr.remove(ind)
+    jc = pPr.find(qn("w:jc"))
+    if jc is None:
+        jc = OxmlElement("w:jc")
+        pPr.append(jc)
+    jc.set(qn("w:val"), "center")
     blip = new_p.find(".//" + A_BLIP)
     if blip is None:
         raise ValueError("В прототипе рисунка нет blip")
