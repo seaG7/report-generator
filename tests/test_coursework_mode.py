@@ -650,6 +650,33 @@ def test_ensure_toc_styles_updates_existing_lowercase_toc_styles_in_place():
         assert tab.get(qn("w:pos")) == "9638"
 
 
+def test_coursework_appendix_allows_consecutive_figures_without_prose(tmp_path: Path):
+    import json
+    from PIL import Image
+
+    work, docx = _make_two_section_sample(tmp_path)
+    (work / "screenshots").mkdir(exist_ok=True)
+    for name in ("a.png", "b.png"):
+        Image.new("RGB", (200, 100), (240, 240, 240)).save(work / "screenshots" / name)
+    (work / "screenshots" / "manifest.json").write_text(
+        json.dumps([{"file": "a.png", "ok": True}, {"file": "b.png", "ok": True}]),
+        encoding="utf-8",
+    )
+    md = work / "report.md"
+    md.write_text(
+        "# Приложение Б — Интерфейс\n\n"
+        "![Экран 1](screenshots/a.png)\n\n"
+        "![Экран 2](screenshots/b.png)\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    out = Document(str(docx))
+    texts = [p.text for p in out.paragraphs]
+    assert any("Рисунок Б.1 — Экран 1" in t for t in texts)
+    assert any("Рисунок Б.2 — Экран 2" in t for t in texts)
+
+
+
 
 
 

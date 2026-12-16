@@ -486,7 +486,7 @@ def _is_listing_caption(text: str) -> bool:
     return bool(re.match(r"^Листинг\b", text.strip()))
 
 
-def _emit_listing_caption(document, proto: Prototypes, text: str) -> None:
+def _emit_listing_caption(document, proto: Prototypes, text: str):
     elem = _add_cloned(
         document,
         _first_elem(proto.table_caption_p, proto.body_p),
@@ -495,6 +495,7 @@ def _emit_listing_caption(document, proto: Prototypes, text: str) -> None:
     )
     _style_listing_caption(elem)
     _ensure_keep_next(elem)
+    return elem
 
 
 def _add_cloned(
@@ -1089,6 +1090,7 @@ def replace_body(
             _set_space_before(elem, int(AFTER_TABLE_TWIPS))
 
     last_visual = None
+    in_appendix = False
 
     def _note_text() -> None:
         nonlocal last_visual
@@ -1096,7 +1098,7 @@ def replace_body(
 
     def _note_object() -> None:
         nonlocal last_visual
-        if last_visual == "object":
+        if last_visual == "object" and not in_appendix:
             raise ComposeError(
                 "Между рисунком и рисунком, рисунком и таблицей или таблицей и таблицей нужен текст"
             )
@@ -1110,6 +1112,7 @@ def replace_body(
             app = _parse_appendix_heading(block.text) if (is_coursework and block.level == 1) else None
             if app is not None:
                 in_bibliography = False
+                in_appendix = True
                 letter, app_title = app
                 _set_section(letter)
                 elem = _add_cloned(
@@ -1186,6 +1189,7 @@ def replace_body(
                     _ensure_keep_next(elem)
                 _emit_gap(elem)
             else:
+                in_appendix = False
                 norm_h1 = " ".join(block.text.strip().upper().split())
                 in_bibliography = (
                     norm_h1.startswith("СПИСОК ИСПОЛЬЗОВАН")
@@ -1285,7 +1289,8 @@ def replace_body(
                     cap_text = title_fields.listing_caption.format(
                         n=_fmt_num(lst_n), caption=block.caption
                     )
-                _emit_listing_caption(document, proto, cap_text)
+                cap_elem = _emit_listing_caption(document, proto, cap_text)
+                _emit_gap(cap_elem)
             _add_code(document, block.text, proto)
             after_table = True
     insert_word_toc(document, tab_pos_dxa=_content_dxa(document))
