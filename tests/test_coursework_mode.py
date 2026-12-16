@@ -562,6 +562,41 @@ def test_continue_tables_applies_one_split_per_pass(tmp_path: Path, monkeypatch)
     assert [len(b) for b in seen_batches] == [1, 1]
 
 
+def test_figure_and_caption_have_explicit_zero_indent(tmp_path: Path):
+    work, docx = _make_two_section_sample(tmp_path)
+    md = work / "report.md"
+    md.write_text("# 1 ГЛАВА\n\nТекст.\n\n![Схема](screenshots/01-s1.png)\n", encoding="utf-8")
+    replace_body(docx, md, _cw_tf(), work)
+
+    doc = Document(str(docx))
+    fig_p = next(p for p in doc.paragraphs if p._element.find(".//" + qn("w:drawing")) is not None and p._element.getnext() is not None and "Рисунок 1.1" in (p._element.getnext().xpath("string()") or ""))
+    cap_el = fig_p._element.getnext()
+    for el in (fig_p._element, cap_el):
+        ind = el.find(qn("w:pPr")).find(qn("w:ind"))
+        assert ind is not None
+        assert ind.get(qn("w:firstLine")) == "0"
+        assert ind.get(qn("w:left")) == "0"
+
+
+def test_render_mermaid_passes_high_dpi_scale(tmp_path: Path):
+    from tools.diagram import render_mermaid
+
+    mmd = tmp_path / "d.mmd"
+    mmd.write_text("flowchart LR\nA-->B\n", encoding="utf-8")
+    png = tmp_path / "d.png"
+    captured: list[str] = []
+
+    def runner(cmd):
+        captured.extend(cmd)
+        png.write_bytes(b"\x89PNG")
+        return 0
+
+    render_mermaid(mmd, png, runner=runner)
+    assert "-s" in captured
+    assert int(captured[captured.index("-s") + 1]) >= 3
+
+
+
 
 
 

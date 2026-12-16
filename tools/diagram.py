@@ -19,6 +19,7 @@ def render_mermaid(
     mmd_path: Path,
     png_path: Path | None = None,
     *,
+    scale: int = 4,
     runner=None,
 ) -> Path:
     mmd_path = Path(mmd_path)
@@ -34,6 +35,8 @@ def render_mermaid(
         str(png_path),
         "-b",
         "white",
+        "-s",
+        str(max(1, int(scale))),
     ]
     if run(cmd) != 0:
         raise DiagramError("Не удалось собрать диаграмму Mermaid")

@@ -130,6 +130,26 @@ def _set_caption_text(p_elem, text: str) -> None:
             parent.remove(node)
 
 
+def _set_zero_indent_center(p_elem) -> None:
+    """Explicitly clear inherited Normal first-line indent and center the paragraph."""
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    for old_ind in list(pPr.findall(qn("w:ind"))):
+        pPr.remove(old_ind)
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "0")
+    ind.set(qn("w:right"), "0")
+    ind.set(qn("w:firstLine"), "0")
+    pPr.append(ind)
+    jc = pPr.find(qn("w:jc"))
+    if jc is None:
+        jc = OxmlElement("w:jc")
+        pPr.append(jc)
+    jc.set(qn("w:val"), "center")
+
+
 def append_cloned_figure(
     document,
     proto_p,
@@ -148,23 +168,14 @@ def append_cloned_figure(
         parent = sr.getparent()
         if parent is not None:
             parent.remove(sr)
-    pPr = new_p.find(qn("w:pPr"))
-    if pPr is None:
-        pPr = OxmlElement("w:pPr")
-        new_p.insert(0, pPr)
-    for ind in list(pPr.findall(qn("w:ind"))):
-        pPr.remove(ind)
-    jc = pPr.find(qn("w:jc"))
-    if jc is None:
-        jc = OxmlElement("w:jc")
-        pPr.append(jc)
-    jc.set(qn("w:val"), "center")
+    _set_zero_indent_center(new_p)
     blip = new_p.find(".//" + A_BLIP)
     if blip is None:
         raise ValueError("В прототипе рисунка нет blip")
     blip.set(R_EMBED, rel_id)
     set_drawing_extent(new_p, cx, cy)
     new_cap = deepcopy(proto_cap)
+    _set_zero_indent_center(new_cap)
     _set_caption_text(new_cap, template.format(n=n, caption=caption))
     _keep_figure_with_caption(new_p, new_cap)
     body = document.element.body
