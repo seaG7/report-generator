@@ -28,8 +28,8 @@ WD_ACTIVE_END_PAGE = 3
 
 
 def _caption_n(text: str) -> str | None:
-    m = _CAP_N.search(text or "")
-    return m.group(1) if m else None
+    matches = list(_CAP_N.finditer(text or ""))
+    return matches[-1].group(1) if matches else None
 
 
 def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
@@ -45,6 +45,10 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
     try:
         doc = word.Documents.Open(str(docx_path.resolve()), False, True, False)
         try:
+            word.ActiveWindow.View.Type = 3
+        except Exception:
+            pass
+        try:
             doc.Repaginate()
         except Exception:
             pass
@@ -52,10 +56,13 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
             tbl = doc.Tables(ti)
             if tbl.Columns.Count <= 1 or tbl.Rows.Count < 3:
                 continue
-            pages = [
-                int(tbl.Rows(ri).Range.Information(WD_ACTIVE_END_PAGE))
-                for ri in range(1, tbl.Rows.Count + 1)
-            ]
+            pages: list[int] = []
+            for ri in range(1, tbl.Rows.Count + 1):
+                try:
+                    tbl.Cell(ri, 1).Range.Select()
+                    pages.append(int(word.Selection.Information(WD_ACTIVE_END_PAGE)))
+                except Exception:
+                    pages.append(int(tbl.Rows(ri).Range.Information(WD_ACTIVE_END_PAGE)))
             first = pages[0]
             split_at = next((i + 1 for i, p in enumerate(pages) if p != first), None)
             # Need header + at least one data row on the first page, otherwise
@@ -66,6 +73,7 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
             chunk = doc.Range(max(0, pos - 500), pos).Text
             n = _caption_n(chunk) or str(ti)
             splits.append({"ti": ti - 1, "split_row": split_at - 1, "n": n})
+            break
     finally:
         if doc is not None:
             try:
@@ -177,11 +185,11 @@ def continue_tables(docx_path: Path) -> int:
     if not word_available():
         return 0
     total = 0
-    for _ in range(6):
+    for _ in range(24):
         splits = _collect_splits(docx_path)
         if not splits:
             break
-        applied = _apply_splits(docx_path, splits)
+        applied = _apply_splits(docx_path, splits[:1])
         if applied <= 0:
             break
         total += applied

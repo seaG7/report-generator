@@ -524,6 +524,45 @@ def test_contents_heading_has_outline_lvl_9_to_prevent_self_inclusion(tmp_path: 
     assert ps is None or ps.get(qn("w:val")) not in {"1", "Heading1"}
 
 
+def test_continue_tables_caption_picks_nearest_match_and_uses_selection():
+    from pathlib import Path
+    import tools.continue_tables as ct
+
+    assert ct._caption_n("Таблица 2.1 — Первая.\nАбзац.\nТаблица 2.2 — Вторая") == "2.2"
+    src = Path(ct.__file__).read_text(encoding="utf-8")
+    assert "Selection.Information" in src
+    assert "View.Type = 3" in src
+
+
+def test_continue_tables_applies_one_split_per_pass(tmp_path: Path, monkeypatch):
+    import tools.continue_tables as ct
+
+    p = tmp_path / "doc.docx"
+    p.write_bytes(b"")
+    seen_batches: list[list[dict]] = []
+    calls = {"n": 0}
+
+    def _collect(_p):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return [{"ti": 1, "split_row": 2, "n": "2.1"}, {"ti": 2, "split_row": 3, "n": "2.2"}]
+        if calls["n"] == 2:
+            return [{"ti": 3, "split_row": 4, "n": "2.2"}]
+        return []
+
+    def _apply(_p, batch):
+        seen_batches.append(batch)
+        return len(batch)
+
+    monkeypatch.setattr(ct, "word_available", lambda: True)
+    monkeypatch.setattr(ct, "_collect_splits", _collect)
+    monkeypatch.setattr(ct, "_apply_splits", _apply)
+
+    assert ct.continue_tables(p) == 2
+    assert [len(b) for b in seen_batches] == [1, 1]
+
+
+
 
 
 
