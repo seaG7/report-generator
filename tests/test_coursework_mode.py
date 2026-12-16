@@ -628,6 +628,29 @@ def test_cloned_listing_caption_strips_seq_fields(tmp_path: Path):
     assert lst._element.findall(".//" + qn("w:fldChar")) == []
 
 
+def test_ensure_toc_styles_updates_existing_lowercase_toc_styles_in_place():
+    from docx.enum.style import WD_STYLE_TYPE
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from tools.toc import ensure_toc_styles
+
+    doc = Document()
+    s1 = doc.styles.add_style("toc 1", WD_STYLE_TYPE.PARAGRAPH)
+    s1._element.set(qn("w:styleId"), "11")
+    s2 = doc.styles.add_style("toc 2", WD_STYLE_TYPE.PARAGRAPH)
+    s2._element.set(qn("w:styleId"), "21")
+
+    id1, id2 = ensure_toc_styles(doc, 9638)
+    assert (id1, id2) == ("11", "21")
+    for st, want_left in ((s1, "0"), (s2, "283")):
+        assert st.paragraph_format.alignment == WD_ALIGN_PARAGRAPH.LEFT
+        ind = st._element.find(qn("w:pPr")).find(qn("w:ind"))
+        assert ind.get(qn("w:firstLine")) == "0"
+        assert ind.get(qn("w:left")) == want_left
+        tab = st._element.find(qn("w:pPr")).find(qn("w:tabs")).find(qn("w:tab"))
+        assert tab.get(qn("w:pos")) == "9638"
+
+
+
 
 
 

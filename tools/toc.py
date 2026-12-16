@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from docx.enum.style import WD_STYLE_TYPE
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, Twips
@@ -21,10 +22,12 @@ def _p_style(p_elem) -> str:
 
 
 def _ensure_style(document, name: str, style_id: str, based_on: str = "Normal"):
-    try:
-        return document.styles[name]
-    except KeyError:
-        pass
+    want_lower = name.lower()
+    for s in document.styles:
+        if s.type != WD_STYLE_TYPE.PARAGRAPH:
+            continue
+        if (s.style_id or "") == style_id or (s.name or "").lower() == want_lower:
+            return s
     style = document.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
     try:
         style.base_style = document.styles[based_on]
@@ -35,17 +38,26 @@ def _ensure_style(document, name: str, style_id: str, based_on: str = "Normal"):
     return style
 
 
-def ensure_toc_styles(document, tab_pos_dxa: int) -> None:
-    toc1 = _ensure_style(document, "TOC 1", "TOC1")
-    toc2 = _ensure_style(document, "TOC 2", "TOC2")
+def ensure_toc_styles(document, tab_pos_dxa: int) -> tuple[str, str]:
+    toc1 = _ensure_style(document, "toc 1", "TOC1")
+    toc2 = _ensure_style(document, "toc 2", "TOC2")
     for style, left in ((toc1, 0), (toc2, 283)):
         pf = style.paragraph_format
+        pf.alignment = WD_ALIGN_PARAGRAPH.LEFT
         pf.line_spacing = 1.15
         pf.first_line_indent = Twips(0)
         pf.left_indent = Twips(left)
+        pf.right_indent = Twips(0)
         pf.space_before = Pt(0)
         pf.space_after = Pt(2)
         pPr = style._element.get_or_add_pPr()
+        for old_ind in list(pPr.findall(qn("w:ind"))):
+            pPr.remove(old_ind)
+        ind = OxmlElement("w:ind")
+        ind.set(qn("w:left"), str(left))
+        ind.set(qn("w:right"), "0")
+        ind.set(qn("w:firstLine"), "0")
+        pPr.append(ind)
         tabs = pPr.find(qn("w:tabs"))
         if tabs is None:
             tabs = OxmlElement("w:tabs")
@@ -60,6 +72,7 @@ def ensure_toc_styles(document, tab_pos_dxa: int) -> None:
         style.font.name = "Times New Roman"
         style.font.size = Pt(14)
         style.font.bold = False
+    return toc1.style_id, toc2.style_id
 
 
 def _bookmark_heading(p_elem, name: str, bid: str) -> None:
@@ -81,11 +94,13 @@ def _toc_entry_paragraph(
     bookmark: str,
     page_hint: str = "1",
     tab_pos_dxa: int = 9356,
+    toc1_id: str = "TOC1",
+    toc2_id: str = "TOC2",
 ):
     p = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
     pStyle = OxmlElement("w:pStyle")
-    pStyle.set(qn("w:val"), "TOC1" if level <= 1 else "TOC2")
+    pStyle.set(qn("w:val"), toc1_id if level <= 1 else toc2_id)
     pPr.append(pStyle)
     tabs = OxmlElement("w:tabs")
     tab = OxmlElement("w:tab")
@@ -194,7 +209,7 @@ def _detach_contents_heading_style(document, contents_p) -> None:
 
 def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
     """Insert a Word-native TOC (SDT + TOC field) after the СОДЕРЖАНИЕ heading."""
-    ensure_toc_styles(document, tab_pos_dxa)
+    toc1_id, toc2_id = ensure_toc_styles(document, tab_pos_dxa)
     body = document.element.body
     contents_p = None
     for child in list(body):
@@ -273,7 +288,16 @@ def insert_word_toc(document, tab_pos_dxa: int = 9356) -> None:
     content.append(begin_p)
 
     for text, level, name in headings:
-        content.append(_toc_entry_paragraph(text, level, name, tab_pos_dxa=tab_pos_dxa))
+        content.append(
+            _toc_entry_paragraph(
+                text,
+                level,
+                name,
+                tab_pos_dxa=tab_pos_dxa,
+                toc1_id=toc1_id,
+                toc2_id=toc2_id,
+            )
+        )
 
     end_p = OxmlElement("w:p")
     end_p.append(_field_run("end"))
