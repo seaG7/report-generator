@@ -40,11 +40,11 @@ def ensure_toc_styles(document, tab_pos_dxa: int) -> None:
     toc2 = _ensure_style(document, "TOC 2", "TOC2")
     for style, left in ((toc1, 0), (toc2, 283)):
         pf = style.paragraph_format
-        pf.line_spacing = 1.5
+        pf.line_spacing = 1.15
         pf.first_line_indent = Twips(0)
         pf.left_indent = Twips(left)
         pf.space_before = Pt(0)
-        pf.space_after = Pt(0)
+        pf.space_after = Pt(2)
         pPr = style._element.get_or_add_pPr()
         tabs = pPr.find(qn("w:tabs"))
         if tabs is None:

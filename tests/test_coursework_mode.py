@@ -596,6 +596,39 @@ def test_render_mermaid_passes_high_dpi_scale(tmp_path: Path):
     assert int(captured[captured.index("-s") + 1]) >= 3
 
 
+def test_cloned_listing_caption_strips_seq_fields(tmp_path: Path):
+    from docx.oxml import OxmlElement
+
+    work, docx = _make_two_section_sample(tmp_path)
+    doc = Document(str(docx))
+    # Inject a table caption prototype containing a Word SEQ fldSimple field
+    cap_p = doc.add_paragraph("Таблица ")
+    fld = OxmlElement("w:fldSimple")
+    fld.set(qn("w:instr"), r" SEQ Таблица \* ARABIC ")
+    r = OxmlElement("w:r")
+    t = OxmlElement("w:t")
+    t.text = "1"
+    r.append(t)
+    fld.append(r)
+    cap_p._element.append(fld)
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).text = "x"
+    doc.save(str(docx))
+
+    md = work / "report.md"
+    md.write_text(
+        "# 1 ГЛАВА\n\nТекст.\n\nЛистинг: Пример кода\n\n```php\n<?php echo 1;\n```\n",
+        encoding="utf-8",
+    )
+    replace_body(docx, md, _cw_tf(), work)
+    out = Document(str(docx))
+    lst = next(p for p in out.paragraphs if "Листинг 1.1" in p.text)
+    assert lst.text == "Листинг 1.1 — Пример кода"
+    assert lst._element.findall(".//" + qn("w:fldSimple")) == []
+    assert lst._element.findall(".//" + qn("w:fldChar")) == []
+
+
+
 
 
 

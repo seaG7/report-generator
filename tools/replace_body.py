@@ -517,6 +517,7 @@ def _add_cloned(
         _strip_ppr(new_p, "pageBreakBefore")
     else:
         _ensure_page_break_before(new_p)
+    _strip_fields(new_p)
     _set_cloned_text(new_p, text)
     if bold:
         _ensure_run_bold(new_p)
