@@ -103,15 +103,15 @@ def test_later_h1_does_not_force_page_break(tmp_path: Path):
     mark_ok(shots, "01-one.png")
     md = work / "report.md"
     md.write_text(
-        "# Цель работы\n\nАбзац цели.\n\n# Выводы\n\nАбзац выводов.\n",
+        "# Цель работы\n\nАбзац цели.\n\n# Задание\n\nАбзац задания.\n",
         encoding="utf-8",
     )
     replace_body(docx, md, TF, work)
     out = Document(str(docx))
-    h1s = [p for p in out.paragraphs if p.style and p.style.name == "Heading 1" and p.text in {"Цель работы", "Выводы"}]
+    h1s = [p for p in out.paragraphs if p.style and p.style.name == "Heading 1" and p.text in {"Цель работы", "Задание"}]
     assert len(h1s) >= 2
     first = next(p for p in out.paragraphs if p.text.strip() == "Цель работы")
-    second = next(p for p in out.paragraphs if p.text.strip() == "Выводы")
+    second = next(p for p in out.paragraphs if p.text.strip() == "Задание")
     assert first._element.find(qn("w:pPr")).find(qn("w:pageBreakBefore")) is not None
     assert second._element.find(qn("w:pPr")).find(qn("w:pageBreakBefore")) is None
     assert first.runs and first.runs[0]._element.find(qn("w:rPr")).find(qn("w:b")) is not None

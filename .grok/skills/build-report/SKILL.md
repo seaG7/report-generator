@@ -12,6 +12,7 @@ python tools/patch_title.py --docx "<work>/report.docx" --title-fields "subjects
 python tools/replace_body.py --docx "<work>/report.docx" --md "<work>/report.md" --title-fields "subjects/<subject>/title-fields.yaml" --work-dir "<work>"
 python tools/fit_figures.py --docx "<work>/report.docx"
 python tools/continue_tables.py --docx "<work>/report.docx"
+python tools/fit_figures.py --docx "<work>/report.docx"
 python tools/render_docx.py "<work>/report.docx" --out-dir "<work>/preview"
 ```
 

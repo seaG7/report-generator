@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import zipfile
 from copy import deepcopy
 from pathlib import Path
 
@@ -23,14 +24,14 @@ class ContinueError(Exception):
     pass
 
 
-_CAP_N = re.compile(r"(?:Таблица|Таблицы)\s+(\d+)")
+_CAP_N = re.compile(r"(?:Таблица|Таблицы)\s+(\d+(?:\.\d+)*|[А-ЯA-Z]\.\d+)")
 WD_ACTIVE_END_PAGE = 3
 WD_COLLAPSE_START = 1
 
 
-def _caption_n(text: str) -> int | None:
-    m = _CAP_N.search(text or "")
-    return int(m.group(1)) if m else None
+def _caption_n(text: str) -> str | None:
+    matches = list(_CAP_N.finditer(text or ""))
+    return matches[-1].group(1) if matches else None
 
 
 def _row_page(row) -> int:
@@ -56,6 +57,10 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
     try:
         doc = word.Documents.Open(str(docx_path.resolve()), False, True, False)
         try:
+            word.ActiveWindow.View.Type = 3
+        except Exception:
+            pass
+        try:
             doc.Repaginate()
         except Exception:
             pass
@@ -63,7 +68,14 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
             tbl = doc.Tables(ti)
             if tbl.Columns.Count <= 1 or tbl.Rows.Count < 3:
                 continue
-            pages = [_row_page(tbl.Rows(ri)) for ri in range(1, tbl.Rows.Count + 1)]
+            pages: list[int] = []
+            for ri in range(1, tbl.Rows.Count + 1):
+                try:
+                    tbl.Cell(ri, 1).Range.Select()
+                    word.Selection.Collapse(WD_COLLAPSE_START)
+                    pages.append(int(word.Selection.Information(WD_ACTIVE_END_PAGE)))
+                except Exception:
+                    pages.append(_row_page(tbl.Rows(ri)))
             first = pages[0]
             split_at = next((i + 1 for i, p in enumerate(pages) if p != first), None)
             # Need header + at least one data row on the first page, otherwise
@@ -72,8 +84,9 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
                 continue
             pos = int(tbl.Range.Start)
             chunk = doc.Range(max(0, pos - 500), pos).Text
-            n = _caption_n(chunk) or ti
+            n = _caption_n(chunk) or str(ti)
             splits.append({"ti": ti - 1, "split_row": split_at - 1, "n": n})
+            break
     finally:
         if doc is not None:
             try:
@@ -88,16 +101,31 @@ def _collect_splits_word_impl(docx_path: Path) -> list[dict]:
     return splits
 
 
-def _continuation_paragraph(n: int):
+def _continuation_paragraph(n: int | str):
+    """Build the left-aligned italic TNR paragraph 'Продолжение Таблицы {n}' with zero indent."""
     p = OxmlElement("w:p")
     pPr = OxmlElement("w:pPr")
     pPr.append(OxmlElement("w:keepNext"))
     jc = OxmlElement("w:jc")
     jc.set(qn("w:val"), "left")
     pPr.append(jc)
+    ind = OxmlElement("w:ind")
+    ind.set(qn("w:left"), "0")
+    ind.set(qn("w:firstLine"), "0")
+    pPr.append(ind)
+    sp = OxmlElement("w:spacing")
+    sp.set(qn("w:before"), "0")
+    sp.set(qn("w:after"), "0")
+    sp.set(qn("w:line"), "240")
+    sp.set(qn("w:lineRule"), "auto")
+    pPr.append(sp)
     p.append(pPr)
     r = OxmlElement("w:r")
     rPr = OxmlElement("w:rPr")
+    rFonts = OxmlElement("w:rFonts")
+    for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+        rFonts.set(qn(f"w:{attr}"), "Times New Roman")
+    rPr.append(rFonts)
     rPr.append(OxmlElement("w:i"))
     rPr.append(OxmlElement("w:iCs"))
     sz = OxmlElement("w:sz")
@@ -112,7 +140,7 @@ def _continuation_paragraph(n: int):
     return p
 
 
-def _split_tbl_at(tbl, split_row: int, n: int) -> None:
+def _split_tbl_at(tbl, split_row: int, n: int | str) -> None:
     trs = tbl.findall(qn("w:tr"))
     if split_row <= 1 or split_row >= len(trs):
         return
@@ -218,7 +246,16 @@ def _apply_merges(docx_path: Path, merges: list[dict]) -> int:
     return applied
 
 
+def _has_continuation_caption(docx_path: Path) -> bool:
+    if not docx_path.is_file() or not zipfile.is_zipfile(docx_path):
+        return False
+    document = Document(str(docx_path))
+    return any("Продолжение" in (p.text or "") for p in document.paragraphs)
+
+
 def _collect_merges(docx_path: Path) -> list[dict]:
+    if not _has_continuation_caption(docx_path):
+        return []
     env = os.environ.copy()
     env["_REPORT_WORD_WORKER"] = "1"
     proc = subprocess.run(
@@ -280,11 +317,11 @@ def continue_tables(docx_path: Path) -> int:
     if not word_available():
         return 0
     total = 0
-    for _ in range(6):
+    for _ in range(24):
         splits = _collect_splits(docx_path)
         if not splits:
             break
-        applied = _apply_splits(docx_path, splits)
+        applied = _apply_splits(docx_path, splits[:1])
         if applied <= 0:
             break
         total += applied

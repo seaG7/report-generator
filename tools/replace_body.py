@@ -12,7 +12,7 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
 from tools.config import TitleFields, load_title_fields
-from tools.insert_figure import append_cloned_figure
+from tools.insert_figure import MAX_FIGURE_HEIGHT_EMU, append_cloned_figure
 from tools.parse_report import parse_report_md
 from tools.paths import assert_not_sample
 from tools.screenshot import load_manifest
@@ -176,7 +176,7 @@ def collect_prototypes(document, start_elem=None) -> Prototypes:
     for level, name in ((1, "Heading 1"), (2, "Heading 2"), (3, "Heading 3")):
         if name in names:
             heading_styles[level] = name
-    section = document.sections[0]
+    section = document.sections[-1]
     max_width = int(section.page_width - section.left_margin - section.right_margin)
     body_style = "Normal" if "Normal" in names else (document.styles[0].name if document.styles else "Normal")
     return Prototypes(
@@ -256,19 +256,33 @@ def _assert_figure_ok(work_dir: Path, raw: str) -> None:
 
 
 def _set_cloned_text(p_elem, text: str) -> None:
+    """Replace cloned prototype paragraph text while stripping leftover breaks and proof errors."""
+    for pe in list(p_elem.findall(qn("w:proofErr"))):
+        p_elem.remove(pe)
+    for br_tag in ("br", "cr"):
+        for br in list(p_elem.findall(".//" + qn(f"w:{br_tag}"))):
+            parent = br.getparent()
+            if parent is not None:
+                parent.remove(br)
     nodes = p_elem.findall(".//" + qn("w:t"))
     if not nodes:
         r = OxmlElement("w:r")
         t = OxmlElement("w:t")
         t.text = text
+        if text[:1].isspace() or (text and text[-1:].isspace()):
+            t.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         r.append(t)
         p_elem.append(r)
         return
     nodes[0].text = text
     if text[:1].isspace() or (text and text[-1:].isspace()):
         nodes[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    first_r = nodes[0].getparent()
     for node in nodes[1:]:
         node.text = ""
+    for r in list(p_elem.findall(qn("w:r"))):
+        if r is not first_r:
+            p_elem.remove(r)
 
 
 def _first_elem(*elems):
@@ -347,18 +361,120 @@ def _set_run_sz(rPr, sz: str) -> None:
         el.set(qn("w:val"), sz)
 
 
-def _style_heading_run(p_elem, sz: str) -> None:
-    _ensure_run_bold(p_elem)
+def _style_heading_run(p_elem, sz: str, *, bold: bool = True) -> None:
+    if bold:
+        _ensure_run_bold(p_elem)
     for r in p_elem.findall(qn("w:r")):
         rPr = r.find(qn("w:rPr"))
         if rPr is None:
             rPr = OxmlElement("w:rPr")
             r.insert(0, rPr)
+        if not bold:
+            for tag in ("b", "bCs"):
+                for el in rPr.findall(qn(f"w:{tag}")):
+                    rPr.remove(el)
         _set_run_sz(rPr, sz)
         _set_run_fonts(rPr, "Times New Roman")
 
 
+def _set_p_indent(p_elem, *, left: str | None = None, first_line: str | None = None, hanging: str | None = None) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    ind = pPr.find(qn("w:ind"))
+    if ind is None:
+        ind = OxmlElement("w:ind")
+        pPr.append(ind)
+    for attr in ("left", "right", "firstLine", "hanging"):
+        if qn(f"w:{attr}") in ind.attrib:
+            del ind.attrib[qn(f"w:{attr}")]
+    if left is not None:
+        ind.set(qn("w:left"), left)
+    if first_line is not None:
+        ind.set(qn("w:firstLine"), first_line)
+    if hanging is not None:
+        ind.set(qn("w:hanging"), hanging)
+
+
+def _apply_coursework_dash_tab(p_elem, tab_pos: str = "1276") -> None:
+    """Align coursework dash items by adding a left tab stop at tab_pos and splitting marker+space."""
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    for old_tabs in list(pPr.findall(qn("w:tabs"))):
+        pPr.remove(old_tabs)
+    tabs = OxmlElement("w:tabs")
+    tab_def = OxmlElement("w:tab")
+    tab_def.set(qn("w:val"), "left")
+    tab_def.set(qn("w:pos"), tab_pos)
+    tabs.append(tab_def)
+    pPr.append(tabs)
+    for t in p_elem.findall(".//" + qn("w:t")):
+        txt = t.text or ""
+        if txt[:2] in ("– ", "— ", "- "):
+            t.text = "–"
+            r = t.getparent()
+            if r is not None:
+                idx = list(r).index(t)
+                tab_el = OxmlElement("w:tab")
+                rest = OxmlElement("w:t")
+                rest.text = txt[2:]
+                if rest.text[:1].isspace() or rest.text[-1:].isspace():
+                    rest.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                r.insert(idx + 1, tab_el)
+                r.insert(idx + 2, rest)
+            break
+
+
+def _set_p_spacing(p_elem, *, before: str | None = None, after: str | None = None) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    sp = pPr.find(qn("w:spacing"))
+    if sp is None:
+        sp = OxmlElement("w:spacing")
+        pPr.append(sp)
+    if before is not None:
+        sp.set(qn("w:before"), before)
+    if after is not None:
+        sp.set(qn("w:after"), after)
+
+
+def _set_p_style(p_elem, style_id: str) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        pPr = OxmlElement("w:pPr")
+        p_elem.insert(0, pPr)
+    st = pPr.find(qn("w:pStyle"))
+    if st is None:
+        st = OxmlElement("w:pStyle")
+        pPr.insert(0, st)
+    st.set(qn("w:val"), style_id)
+
+
+def _remove_p_style(p_elem) -> None:
+    pPr = p_elem.find(qn("w:pPr"))
+    if pPr is None:
+        return
+    for st in list(pPr.findall(qn("w:pStyle"))):
+        pPr.remove(st)
+
+
+def _parse_appendix_heading(text: str) -> tuple[str, str] | None:
+    m = re.match(r"^Приложение\s+([А-ЯA-Z])(?:\s*[—–-]\s*(.+))?$", text.strip())
+    if not m:
+        return None
+    return m.group(1), (m.group(2) or "").strip()
+
+
 def _center_p(p_elem) -> None:
+    _set_p_jc(p_elem, "center")
+
+
+def _set_p_jc(p_elem, val: str) -> None:
     pPr = p_elem.find(qn("w:pPr"))
     if pPr is None:
         pPr = OxmlElement("w:pPr")
@@ -368,7 +484,7 @@ def _center_p(p_elem) -> None:
     if jc is None:
         jc = OxmlElement("w:jc")
         pPr.append(jc)
-    jc.set(qn("w:val"), "center")
+    jc.set(qn("w:val"), val)
 
 
 def _is_unnumbered_heading(text: str) -> bool:
@@ -388,7 +504,7 @@ def _is_listing_caption(text: str) -> bool:
     return bool(re.match(r"^Листинг\b", text.strip()))
 
 
-def _emit_listing_caption(document, proto: Prototypes, text: str) -> None:
+def _emit_listing_caption(document, proto: Prototypes, text: str):
     elem = _add_cloned(
         document,
         _first_elem(proto.table_caption_p, proto.body_p),
@@ -397,6 +513,7 @@ def _emit_listing_caption(document, proto: Prototypes, text: str) -> None:
     )
     _style_listing_caption(elem)
     _ensure_keep_next(elem)
+    return elem
 
 
 def _strip_bookmarks(p_elem) -> None:
@@ -431,6 +548,7 @@ def _add_cloned(
         _strip_ppr(new_p, "pageBreakBefore")
     else:
         _ensure_page_break_before(new_p)
+    _strip_fields(new_p)
     _set_cloned_text(new_p, text)
     if bold:
         _ensure_run_bold(new_p)
@@ -561,7 +679,7 @@ def _set_cell_text(tc, text: str) -> None:
 
 
 def _content_dxa(document) -> int:
-    section = document.sections[0]
+    section = document.sections[-1]
     return max(1, int((section.page_width - section.left_margin - section.right_margin) / 635))
 
 
@@ -705,24 +823,34 @@ def _set_cell_white(tc) -> None:
     shd.set(qn("w:fill"), "FFFFFF")
 
 
-def _normalize_col_widths(widths: list[int], total: int, min_dxa: int) -> list[int]:
+def _normalize_col_widths(widths: list[int], total: int, min_dxa: int | list[int]) -> list[int]:
+    """Clamp column widths to per-column minimums and normalize their sum to total."""
     n = len(widths)
     if n == 0 or total <= 0:
         return widths
-    min_dxa = max(200, min(min_dxa, total // max(n * 2, 1)))
-    widths = [max(min_dxa, int(w)) for w in widths]
+    if isinstance(min_dxa, int):
+        mins = [max(200, min(min_dxa, total // max(n * 2, 1)))] * n
+    else:
+        mins = [max(200, int(m)) for m in min_dxa]
+        if sum(mins) > total and sum(mins) > 0:
+            scale = total / sum(mins)
+            mins = [max(200, int(m * scale)) for m in mins]
+    widths = [max(mins[i], int(widths[i])) for i in range(n)]
+    if sum(widths) != total:
+        extra = total - sum(mins)
+        slack = [max(0, widths[i] - mins[i]) for i in range(n)]
+        slack_sum = sum(slack)
+        if extra >= 0 and slack_sum > 0:
+            widths = [mins[i] + int(extra * slack[i] / slack_sum) for i in range(n)]
+        elif extra >= 0:
+            widths = [mins[i] + extra // n for i in range(n)]
+        else:
+            s = sum(widths)
+            widths = [max(200, int(w * total / s)) for w in widths]
     diff = total - sum(widths)
-    idx = max(range(n), key=lambda i: widths[i])
-    widths[idx] = max(min_dxa, widths[idx] + diff)
-    s = sum(widths)
-    if s != total and s > 0:
-        widths = [max(min_dxa, int(w * total / s)) for w in widths]
-        widths[-1] += total - sum(widths)
-        if widths[-1] < min_dxa:
-            steal = min_dxa - widths[-1]
-            widths[-1] = min_dxa
-            j = max(range(n - 1), key=lambda i: widths[i]) if n > 1 else 0
-            widths[j] = max(min_dxa, widths[j] - steal)
+    if diff != 0:
+        idx = max(range(n), key=lambda i: widths[i] - mins[i])
+        widths[idx] = max(200, widths[idx] + diff)
     return [max(1, int(w)) for w in widths]
 
 
@@ -761,17 +889,29 @@ def _pin_index_columns(widths: list[int], headers: list[str], total: int) -> lis
     return pinned
 
 
-def _header_floor(header: str, cells: list[str] | None = None) -> int:
-    """Ширина, при которой самое длинное слово шапки или короткой ячейки остаётся на одной строке."""
-    words: list[str] = []
-    for text in [header, *(cells or [])]:
-        raw = (text or "").strip()
-        if raw.lower().startswith("http"):
-            continue
-        words.extend(w for w in raw.replace("/", " ").replace("-", " ").split() if w)
-    letters = min(10, max((len(w) for w in words), default=1))
-    # 12 пт полужирный: восьмибуквенное «Страница» не должно рваться.
-    return max(800, 145 * letters + 300)
+def _content_col_min_widths(
+    headers: list[str], rows: list[list[str]], ncols: int, width_dxa: int
+) -> list[int]:
+    """Estimate minimum column widths in dxa so single unbreakable tokens do not wrap mid-word."""
+    base_floor = max(950, width_dxa // max(ncols * 8, 1))
+    cap_floor = max(base_floor, int(width_dxa * 0.35))
+    mins: list[int] = []
+    for i in range(ncols):
+        max_tok = 0
+        cells = ([headers[i]] if i < len(headers) else []) + [
+            row[i] for row in rows if i < len(row)
+        ]
+        for raw in cells:
+            cell = raw.strip()
+            if cell.startswith("http"):
+                max_tok = max(max_tok, min(len(cell), 14))
+                continue
+            for tok in re.split(r"[\s/\-]+", cell):
+                if tok:
+                    max_tok = max(max_tok, len(tok))
+        est = max_tok * 130 + 280
+        mins.append(max(base_floor, min(cap_floor, est)))
+    return mins
 
 
 def _content_col_weights(headers: list[str], rows: list[list[str]], ncols: int) -> list[int]:
@@ -795,6 +935,7 @@ def _fit_table_width(
     col_weights: list[int] | None = None,
     headers: list[str] | None = None,
     rows: list[list[str]] | None = None,
+    min_widths: list[int] | None = None,
 ) -> None:
     tblPr = tbl.find(qn("w:tblPr"))
     if tblPr is None:
@@ -815,19 +956,16 @@ def _fit_table_width(
     old = []
     if grid is not None:
         old = [int(col.get(qn("w:w") or "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}w") or 0) for col in grid.findall(qn("w:gridCol"))]
+    min_dxa: int | list[int]
     if col_weights is not None and len(col_weights) == ncols and sum(max(w, 1) for w in col_weights) > 0:
         total_w = sum(max(w, 1) for w in col_weights)
-        min_dxa = 800
-        floors = []
-        for i in range(ncols):
-            if headers and i < len(headers):
-                cells = [r[i] for r in (rows or []) if i < len(r)]
-                floors.append(_header_floor(headers[i], cells))
-            else:
-                floors.append(min_dxa)
-        widths = [max(floors[i], int(width_dxa * max(w, 1) / total_w)) for i, w in enumerate(col_weights)]
-        cap = max(min_dxa, int(width_dxa * (0.45 if ncols >= 5 else 0.5)))
-        widths = [min(w, cap) for w in widths]
+        floor = max(950, width_dxa // max(ncols * 8, 1))
+        if min_widths is None and headers is not None:
+            min_widths = _content_col_min_widths(headers, rows or [], ncols, width_dxa)
+        min_dxa = min_widths if (min_widths is not None and len(min_widths) == ncols) else floor
+        widths = [max(min_dxa[i] if isinstance(min_dxa, list) else min_dxa, int(width_dxa * max(col_weights[i], 1) / total_w)) for i in range(ncols)]
+        cap = max(floor, int(width_dxa * (0.42 if ncols >= 5 else 0.45)))
+        widths = [min(max(min_dxa[i] if isinstance(min_dxa, list) else min_dxa, cap), w) for i, w in enumerate(widths)]
     elif len(old) == ncols and sum(old) > 0:
         total_w = sum(old)
         widths = [max(200, int(w * width_dxa / total_w)) for w in old]
@@ -916,6 +1054,7 @@ def _finish_data_table(tbl, headers: list[str], rows: list[list[str]], width_dxa
         col_weights=_content_col_weights(headers, rows, ncols),
         headers=headers,
         rows=rows,
+        min_widths=_content_col_min_widths(headers, rows, ncols, width_dxa),
     )
     trs = tbl.findall(qn("w:tr"))
     for i, tr in enumerate(trs):
@@ -945,7 +1084,7 @@ def _uniform_grid(headers: list[str], rows: list[list[str]]) -> tuple[list[str],
     return hdr, data
 
 
-def _add_table(document, proto: Prototypes, caption: str, n: int, headers: list[str], rows: list[list[str]], template: str) -> None:
+def _add_table(document, proto: Prototypes, caption: str, n: int | str, headers: list[str], rows: list[list[str]], template: str) -> None:
     if proto.table is None:
         raise ComposeError("В эталоне нет образца таблицы")
     headers, data = _uniform_grid(headers, rows)
@@ -993,17 +1132,47 @@ def replace_body(
     fig_n = 0
     tbl_n = 0
     lst_n = 0
+    current_sec = ""
+    in_bibliography = False
+    is_coursework = title_fields.document_mode == "coursework"
+    use_section_nums = title_fields.numbering == "section"
     after_table = False
     first_content_h1 = True
     first_numbered_h1 = True
 
+    def _fmt_num(n: int) -> int | str:
+        if use_section_nums and current_sec:
+            return f"{current_sec}.{n}"
+        return n
+
+    def _set_section(sec: str) -> None:
+        nonlocal current_sec, fig_n, tbl_n, lst_n
+        if sec != current_sec:
+            current_sec = sec
+            if use_section_nums:
+                fig_n = 0
+                tbl_n = 0
+                lst_n = 0
+
     def _emit_gap(elem) -> None:
         nonlocal after_table
-        if after_table and elem is not None:
+        if not after_table or elem is None:
+            return
+        after_table = False
+        pPr = elem.find(qn("w:pPr"))
+        if pPr is not None and pPr.find(qn("w:pageBreakBefore")) is not None:
+            return
+        sp = pPr.find(qn("w:spacing")) if pPr is not None else None
+        cur = (
+            int(sp.get(qn("w:before")) or 0)
+            if (sp is not None and sp.get(qn("w:before")) is not None)
+            else 0
+        )
+        if cur < int(AFTER_TABLE_TWIPS):
             _set_space_before(elem, int(AFTER_TABLE_TWIPS))
-            after_table = False
 
     last_visual = None
+    in_appendix = False
 
     def _note_text() -> None:
         nonlocal last_visual
@@ -1011,7 +1180,7 @@ def replace_body(
 
     def _note_object() -> None:
         nonlocal last_visual
-        if last_visual == "object":
+        if last_visual == "object" and not in_appendix:
             raise ComposeError(
                 "Между рисунком и рисунком, рисунком и таблицей или таблицей и таблицей нужен текст"
             )
@@ -1022,7 +1191,71 @@ def replace_body(
             continue
         if block.kind == "heading":
             _note_text()
-            if block.level >= 2:
+            app = _parse_appendix_heading(block.text) if (is_coursework and block.level == 1) else None
+            if app is not None:
+                in_bibliography = False
+                in_appendix = True
+                letter, app_title = app
+                _set_section(letter)
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    f"Приложение {letter}",
+                    proto.body_style,
+                    keep_page_break=True,
+                    bold=True,
+                )
+                _remove_p_style(elem)
+                _center_p(elem)
+                _set_p_spacing(elem, before="0", after="0")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=True)
+                if app_title:
+                    title_elem = _add_cloned(
+                        document,
+                        proto.body_p,
+                        app_title,
+                        proto.body_style,
+                        keep_page_break=False,
+                        bold=False,
+                    )
+                    _remove_p_style(title_elem)
+                    _center_p(title_elem)
+                    _set_p_spacing(title_elem, before="0", after="240")
+                    _style_heading_run(title_elem, "28", bold=False)
+                _emit_gap(elem)
+            elif is_coursework and in_bibliography and block.level >= 2:
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    block.text.strip().upper(),
+                    proto.body_style,
+                    keep_page_break=False,
+                    bold=False,
+                )
+                _remove_p_style(elem)
+                _center_p(elem)
+                _set_p_spacing(elem, before="340", after="340")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=False)
+                _emit_gap(elem)
+            elif is_coursework and block.level >= 3:
+                elem = _add_cloned(
+                    document,
+                    proto.body_p,
+                    block.text,
+                    proto.body_style,
+                    keep_page_break=False,
+                    bold=True,
+                )
+                _remove_p_style(elem)
+                _set_p_jc(elem, "left")
+                _set_p_indent(elem, left="709")
+                _set_p_spacing(elem, before="850", after="567")
+                _ensure_keep_next(elem)
+                _style_heading_run(elem, "28", bold=True)
+                _emit_gap(elem)
+            elif block.level >= 2:
                 elem = _add_cloned(
                     document,
                     _first_elem(proto.h2_p, proto.h1_p),
@@ -1032,7 +1265,23 @@ def replace_body(
                     bold=True,
                 )
                 _style_heading_run(elem, "32")
+                if is_coursework:
+                    _set_p_indent(elem, left="709")
+                    _set_p_spacing(elem, before="850", after="567")
+                    _ensure_keep_next(elem)
+                _emit_gap(elem)
             else:
+                in_appendix = False
+                norm_h1 = " ".join(block.text.strip().upper().split())
+                in_bibliography = (
+                    norm_h1.startswith("СПИСОК ИСПОЛЬЗОВАН")
+                    or norm_h1.startswith("СПИСОК ИСПОЛЬЗУЕМ")
+                )
+                m_sec = re.match(r"^(\d+)\b", block.text.strip())
+                if m_sec:
+                    _set_section(m_sec.group(1))
+                elif in_bibliography or norm_h1 in {"ВВЕДЕНИЕ", "ЗАКЛЮЧЕНИЕ", "ВЫВОД", "ВЫВОДЫ", "ПРИЛОЖЕНИЯ"}:
+                    _set_section("")
                 unnumbered = _is_unnumbered_heading(block.text)
                 h_proto = (
                     _first_elem(proto.h1_center_p, proto.h1_p)
@@ -1055,10 +1304,14 @@ def replace_body(
                 _style_heading_run(elem, "36")
                 if unnumbered:
                     _center_p(elem)
+                elif is_coursework:
+                    _set_p_indent(elem, left="709")
+                    _set_p_spacing(elem, before="0", after="567")
+                    _ensure_keep_next(elem)
                 first_content_h1 = False
                 if not unnumbered:
                     first_numbered_h1 = False
-            _emit_gap(elem)
+                _emit_gap(elem)
         elif block.kind == "dash":
             _note_text()
             elem = _add_cloned(
@@ -1067,6 +1320,9 @@ def replace_body(
                 block.text,
                 proto.body_style,
             )
+            if is_coursework:
+                _set_p_indent(elem, left="1276", hanging="567")
+                _apply_coursework_dash_tab(elem, "1276")
             _emit_gap(elem)
         elif block.kind == "paragraph":
             _note_text()
@@ -1087,9 +1343,10 @@ def replace_body(
                 proto.figure_caption_p,
                 _resolve_image(work_dir, block.path),
                 block.caption,
-                fig_n,
+                _fmt_num(fig_n),
                 title_fields.figure_caption,
                 proto.max_width_emu,
+                max_height_emu=4_200_000 if is_coursework else MAX_FIGURE_HEIGHT_EMU,
             )
         elif block.kind == "table":
             _note_object()
@@ -1098,7 +1355,7 @@ def replace_body(
                 document,
                 proto,
                 block.caption,
-                tbl_n,
+                _fmt_num(tbl_n),
                 block.headers,
                 block.rows,
                 title_fields.table_caption,
@@ -1112,9 +1369,10 @@ def replace_body(
                 else:
                     lst_n += 1
                     cap_text = title_fields.listing_caption.format(
-                        n=lst_n, caption=block.caption
+                        n=_fmt_num(lst_n), caption=block.caption
                     )
-                _emit_listing_caption(document, proto, cap_text)
+                cap_elem = _emit_listing_caption(document, proto, cap_text)
+                _emit_gap(cap_elem)
             _add_code(document, block.text, proto)
             after_table = True
     insert_word_toc(document, tab_pos_dxa=_content_dxa(document))
